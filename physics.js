@@ -1,15 +1,20 @@
 const {sin,cos,abs,sqrt,min,max,exp,floor,atan2,PI}=Math,tau=PI*2,clamp=(x,a=0,b=1)=>max(a,min(b,x)),mix=(a,b,t)=>a+(b-a)*t
 function road(x){
- if(typeof challenge!=="undefined"&&challenge&&x<7.6)return 0
+ const block=typeof challenge!=="undefined"&&challenge
+ if(block&&x<7.6)return 0
  let h=0
  for(let [at,height,width] of [[4,.062,.17],[5,.09,.24],[6,.065,.22],[11,.16,.85],[12.7,.14,.67],[14.4,.17,.85],[34,.095,.5],[35,.11,.52],[36,.1,.5]])if(abs(x-at)<4*width)h+=height*exp(-(((x-at)/width)**2))
  let d=x-24
  if(d>=-5&&d<=5)h+=.68*(d<0?((d+5)/5)**2:1-(d/5)**2*(3-2*d/5))
- return h+1.28*(clamp((x-39)/6)-clamp((x-47)/8))
+ h+=1.28*(clamp((x-39)/6)-clamp((x-47)/8))
+ // The challenge block is solid terrain: wheels can hit, climb or roll over it.
+ if(block&&x>=box.x&&x<=box.x+box.size)h+=box.size
+ return h
 }
+// Axle height of a .37 m wheel resting on the road: envelope over the full radius so step edges are seen.
 function tire(x){
  let y=road(x)+.37
- for(let i=-5;i<=5;i++){let d=i*.048;y=max(y,road(x+d)+sqrt(.37**2-d*d))}
+ for(let i=-15;i<=15;i++){let d=i*.37/15;y=max(y,road(x+d)+sqrt(max(0,.37**2-d*d)))}
  return y
 }
 const tune=[.26,.48,.25,.46],psi=[24,21]
@@ -154,7 +159,7 @@ class Rig{
   this.limbs=CRASH.rider.map(([x,y,rad])=>{let a=x-f[0],b=y-f[1];return [a*C-b*S,a*S+b*C,rad]})
  }
  crashStep(dt){
-  const K=CRASH,mb=BIKE.kg,mr=riderKg,g=9.81,Ir=RIDER.inertia*mr,block=typeof challenge!=='undefined'&&challenge
+  const K=CRASH,mb=BIKE.kg,mr=riderKg,g=9.81,Ir=RIDER.inertia*mr
   // Penalty contact at point pt (world), point velocity vel. Normal from the road slope, regularized friction.
   const hit=(pt,vel,d,n,k,c,mu,slip)=>{
    let vn=vel[0]*n[0]+vel[1]*n[1],N=max(0,k*d-c*vn)
@@ -162,11 +167,6 @@ class Rig{
    return [N*n[0]+Ft*tx,N*n[1]+Ft*ty]
   }
   const ground=(x,h)=>{let s=(road(x+.02)-road(x-.02))/.04,l=hypot(s,1);return [h,[-s/l,1/l]]}
-  const toBox=(pt,rad)=>{
-   if(!block)return null
-   let qx=clamp(pt[0],box.x,box.x+box.size),qy=clamp(pt[1],0,box.size),d=hypot(pt[0]-qx,pt[1]-qy)
-   return d<rad&&d>1e-6?[rad-d,[(pt[0]-qx)/d,(pt[1]-qy)/d]]:null
-  }
   // Bike
   let F=[0,-mb*g],T=0
   const apply=(pt,f,c,acc)=>{acc.F[0]+=f[0];acc.F[1]+=f[1];acc.T+=(pt[0]-c[0])*f[1]-(pt[1]-c[1])*f[0]}
@@ -175,7 +175,6 @@ class Rig{
    let pt=this.world(p),r=[pt[0]-this.x,pt[1]-this.y],vel=[this.v-this.w*r[1],this.vy+this.w*r[0]]
    let gd=wheel?ground(pt[0],tire(pt[0])-pt[1]):ground(pt[0],road(pt[0])+rad-pt[1])
    if(gd[0]>0)apply(pt,hit(pt,vel,gd[0],gd[1],K.bikeK,K.bikeC,wheel?K.roll:K.scrape,800),[this.x,this.y],bike)
-   let bx=toBox(pt,rad);if(bx)apply(pt,hit(pt,vel,bx[0],bx[1],K.bikeK,K.bikeC,.3,800),[this.x,this.y],bike)
   }
   // Rider
   let rider={F:[0,-mr*g],T:0},dphi=this.phi-this.phi0,C=cos(dphi),S=sin(dphi)
@@ -183,7 +182,6 @@ class Rig{
    let r=[a*C-b*S,a*S+b*C],pt=[this.p[0]+r[0],this.p[1]+r[1]],vel=[this.q[0]-this.pw*r[1],this.q[1]+this.pw*r[0]]
    let gd=ground(pt[0],road(pt[0])+rad-pt[1])
    if(gd[0]>0)apply(pt,hit(pt,vel,gd[0],gd[1],K.bodyK,K.bodyC,K.skin,1500),this.p,rider)
-   let bx=toBox(pt,rad);if(bx)apply(pt,hit(pt,vel,bx[0],bx[1],K.bodyK,K.bodyC,K.skin,1500),this.p,rider)
   }
   this.v+=dt*bike.F[0]/mb;this.vy+=dt*bike.F[1]/mb;this.w=(this.w+dt*bike.T/BIKE.I)*(1-dt*K.spin)
   this.x+=dt*this.v;this.y+=dt*this.vy;this.t+=dt*this.w

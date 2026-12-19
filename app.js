@@ -37,7 +37,7 @@ $('reveal').onclick=$('close').onclick=()=>document.querySelector('aside').class
 function press(k){
  if(k==='KeyG'||dropMode&&k==='Space'){$('go').click();return}
  if(dropMode&&current.ready&&k==='KeyP')return
- if(!labMode&&!dropMode&&r.hit&&k==='Space'){switchMode(false);return}
+ if(!labMode&&!dropMode&&r.crashed&&k==="Space"){switchMode(false);return}
  if(k==='KeyR')return $('reset').click()
  if(k==='KeyP')return $('auto').click()
  if(labMode&&['ArrowUp','Space'].includes(k))switchMode(false)

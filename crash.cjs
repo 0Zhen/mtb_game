@@ -7,15 +7,18 @@ function after(q,sec){
  assert([q.x,q.y,q.t,...q.p,q.v,...q.q].every(Number.isFinite),'數值發散')
  return top
 }
-// 1. 不跳直接撞 15 cm 方塊：車被擋住，騎士往前飛
+// 1. 方塊是地形：中立壓過 15 cm 不會摔；重心前移撞 25 cm 會前翻，騎士往前飛
 box.size=.15
 let q=new Rig()
 for(let i=0;i<6000&&!q.fail;i++){q.step(1/360,{ArrowUp:true});checkBlock(q)}
-let hitAt=q.x,top=after(q,8)
-console.log('方塊',q.crash,'車 x',q.x.toFixed(2),'人 x',q.p[0].toFixed(2),'人最高',top.toFixed(2),'末速',q.v.toFixed(2),q.q.map(v=>v.toFixed(2)))
-assert(q.crash==='前輪撞到方塊')
-assert(q.x<box.x+.1,'車應被方塊擋住')
-assert(q.p[0]>q.x+.5,'騎士應往前飛出')
+console.log('15 cm 中立',q.crash||'沒摔',q.touched,q.x.toFixed(1))
+assert(!q.crashed&&q.touched==='前輪'&&q.x>=60,'中立應能壓過 15 cm')
+box.size=.25;q=new Rig()
+for(let i=0;i<6000&&!q.fail;i++){q.step(1/360,q.x>6.5?{ArrowUp:true,KeyD:true}:{ArrowUp:true});checkBlock(q)}
+let top=after(q,8)
+console.log('25 cm 前移',q.crash,'車 x',q.x.toFixed(2),'人 x',q.p[0].toFixed(2),'人最高',top.toFixed(2),'末速',q.v.toFixed(2),q.q.map(v=>v.toFixed(2)))
+assert(q.crash==='前翻')
+assert(q.p[0]>q.x+.3,'騎士應往前飛出')
 assert(abs(q.v)<.3&&hypot(...q.q)<.3,'應停下')
 // 2. 高速前煞＋重心前移：前翻
 q=new Rig();q.place(0,0)

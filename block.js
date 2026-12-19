@@ -1,15 +1,14 @@
 let challenge=true
 // Block heights a real bunny hop can clear in this model; zones mark crouch and release (bike COM x, m).
 const box={x:8,size:.15},blockSizes=[.15,.2,.25],zone={crouch:3.9,release:5,late:5.3}
+// The block is terrain (see road). Track whether a wheel touched it and when both wheels are past.
 function checkBlock(q){
  if(q.clear||q.x<box.x-6)return
  let edge=box.x+box.size,passed=true
  for(let i=0;i<2;i++){
  let [x,y]=q.world(i?fork(q.ax[i].u):solve(q.ax[i].u).a)
  if(x<=edge+.37)passed=false
- if(hypot(x-clamp(x,box.x,edge),y-clamp(y,0,box.size))<=.37){
- q.hit=i?'前輪':'後輪';q.wreck(q.hit+'撞到方塊');return
- }
+ if(!q.touched&&hypot(x-clamp(x,box.x,edge),y-clamp(y,0,box.size))<=.375)q.touched=i?'前輪':'後輪'
  }
  if(passed)q.clear=true
 }

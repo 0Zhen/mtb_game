@@ -69,9 +69,9 @@ function hud(){
  $('stops').textContent=r.ax.map((w,i)=>(i?'E 前煞 ':'Q 後煞 ')+(w.braking?Math.round(w.brakeN)+' N':'—')).join('　')
  $('balanceRead').textContent='重心　'+(r.hip<-.02?'後移':r.hip>.02?'前移':'居中')+'　'+(r.bend>.02?'下壓':r.bend<-.02?'伸展':'自然')
  let early=!r.air&&r.x>=zone.crouch&&r.x<zone.release,cue=!r.air&&r.x>=zone.release&&r.x<=zone.late
- $('tip').textContent=!challenge?'原賽道':r.hit?r.hit+'撞到方塊　R 重來':r.clear?'✓ 雙輪通過': '8 m 方塊挑戰　'+Math.round(box.size*100)+' cm。全速踩踏，淺綠區按住 S 下壓，進深綠區按 W 蹬直約 0.3 秒再按 S 收腿；或按住空白鍵、進綠區放開。'
- let status=r.hit?r.hit+'撞箱 · R 重來':r.crash?r.crash+' · R 重來':challenge&&cue?'蹬！':challenge&&early?'下壓':lap.pb?'個人最佳':r.fail?(r.x>=60?'完賽':'失衡'):lap.auto?'自動踩踏':n?'手動':'按 ↑ 起跑'
- if(challenge&&!r.clear&&!r.hit&&!r.fail){
+ $('tip').textContent=!challenge?'原賽道':r.clear?(r.touched?'✓ 通過（'+r.touched+'碰到方塊）':'✓ 乾淨跳過'):r.crash?r.crash+'　R 重來': '8 m 方塊挑戰　'+Math.round(box.size*100)+' cm。全速踩踏，淺綠區按住 S 下壓，進深綠區按 W 蹬直約 0.3 秒再按 S 收腿；或按住空白鍵、進綠區放開。'
+ let status=r.crash?r.crash+' · R 重來':challenge&&cue?'蹬！':challenge&&early?'下壓':lap.pb?'個人最佳':r.fail?(r.x>=60?'完賽':'失衡'):lap.auto?'自動踩踏':n?'手動':'按 ↑ 起跑'
+ if(challenge&&!r.clear&&!r.fail){
  let t=cue?'W 蹬直　再 S 收腿':early?'S 下壓':r.air?'越障中':r.x<zone.crouch?'準備下壓　'+(zone.crouch-r.x).toFixed(1)+' m':'方塊　'+max(0,box.x-r.x).toFixed(1)+' m'
  pen.save();pen.font='bold 15px system-ui';pen.fillStyle=cue?'#c04b10':early?'#2f7a6d':'#103d42';pen.fillRect(W/2-81,H*.245,162,32);pen.fillStyle='white';pen.textAlign='center';pen.fillText(t,W/2,H*.245+21);pen.restore()
  }

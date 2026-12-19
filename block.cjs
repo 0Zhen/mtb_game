@@ -5,7 +5,7 @@ function run(rel){
  let q=new Rig()
  for(let i=0;i<6000&&!q.fail&&!q.clear;i++){q.step(1/360,{ArrowUp:true,Space:q.x>=rel-1.2&&q.x<rel});checkBlock(q)}
  if(q.clear)for(let i=0;i<1500&&!q.fail;i++)q.step(1/360,{ArrowUp:true})
- return q.clear&&!q.fail?'clear':q.hit||q.crash||'翻'
+ return q.clear&&!q.touched&&!q.fail?'clear':q.touched?q.touched+'碰到':q.crash||'未通過'
 }
 for(let size of blockSizes){
  box.size=size;let ok=[]
@@ -24,7 +24,7 @@ function keys(rel){
   q.step(1/360,k);checkBlock(q)
  }
  if(q.clear)for(let i=0;i<1500&&!q.fail;i++)q.step(1/360,{ArrowUp:true})
- return q.clear&&!q.fail
+ return q.clear&&!q.touched&&!q.fail
 }
 box.size=.15;let wasd=0;for(let rel=4.4;rel<=5.6;rel+=.02)wasd+=keys(rel)?1:0
 console.log('WASD 15 cm',wasd,'點');assert(wasd>=15,'純鍵盤應能跳過 15 cm')
