@@ -1,12 +1,18 @@
 const fs=require('fs'),assert=require('assert')
+// Hold Space for 1.2 m, release at bike COM x = rel. No assist: clearing comes from the rider body model.
 Function('assert',['linkage','air','physics','block'].map(n=>fs.readFileSync(n+'.js','utf8')).join('\n')+`
-for(let at of [0,3,3.5,4,4.25,4.5,4.75,5,5.25,5.5,6]){
- let q=new Rig(),jump=false
- for(let i=0;i<6000&&!q.fail;i++){
- if(at&&!jump&&q.x>=at){if(!q.air)q.jump=.31;jump=true}
- q.step(1/360,{ArrowUp:true});checkBlock(q)
- }
- console.log(at,q.x.toFixed(2),q.hit||q.clear)
- assert.equal(q.clear===true,at>=4.5&&at<=5.25,'起跳點 '+at)
+function run(rel){
+ let q=new Rig()
+ for(let i=0;i<6000&&!q.fail&&!q.clear;i++){q.step(1/360,{ArrowUp:true,Space:q.x>=rel-1.2&&q.x<rel});checkBlock(q)}
+ if(q.clear)for(let i=0;i<1500&&!q.fail;i++)q.step(1/360,{ArrowUp:true})
+ return q.clear&&!q.fail?'clear':q.hit||q.crash||'翻'
 }
+for(let size of blockSizes){
+ box.size=size;let ok=[]
+ for(let rel=4.4;rel<=5.6;rel+=.02)if(run(rel)==='clear')ok.push(+rel.toFixed(2))
+ console.log(size,ok.length?ok[0]+'–'+ok.at(-1)+' m，'+ok.length+' 點':'無')
+ if(size===.15){assert(ok.length>=15,'15 cm 窗口太窄');assert(ok[0]>=zone.release-.1&&ok.at(-1)<=zone.late+.05,'15 cm 窗口與提示區不符')}
+ if(size===.2)assert(ok.length>=4,'20 cm 應可通過')
+}
+box.size=.15;assert.notEqual(run(4.5),'clear','太早放開應失敗');assert.notEqual(run(5.6),'clear','太晚放開應失敗')
 `)(assert)

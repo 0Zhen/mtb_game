@@ -1,9 +1,17 @@
-let raceKey='epic-block-25-v1'
+// Rider body model v1: records from the single-body model are not comparable.
+const blockKey=()=>'epic-rider-block-'+Math.round(box.size*100)+'-v1'
+let raceKey=blockKey()
 let best=null,lap=null
 try{best=JSON.parse(localStorage.getItem(raceKey))}catch{}
-$('setup').insertAdjacentHTML('beforebegin','<div id="raceBox" hidden><small>60 M　 /　 計時試騎</small><button id="course">切回原賽道</button><p id="tip" style="color:#ffcd88"></p><strong id="clock"></strong><div id="records"></div><button id="benchmark">全程踩踏</button> <button id="ghost">幽靈開</button><div id="stops"></div><div id="balanceRead"></div><p id="energy"></p><label>騎士體重 <output id="weightOut"></output><input id="weight" type="range" min="30" max="150" value="75"></label><p id="sagLive" style="color:#9debd3;line-height:1.6"></p></div>')
+$('setup').insertAdjacentHTML('beforebegin','<div id="raceBox" hidden><small>60 M　 /　 計時試騎</small><button id="course">切回原賽道</button> <button id="height"></button><p id="tip" style="color:#ffcd88"></p><strong id="clock"></strong><div id="records"></div><button id="benchmark">全程踩踏</button> <button id="ghost">幽靈開</button><div id="stops"></div><div id="balanceRead"></div><p id="energy"></p><label>騎士體重 <output id="weightOut"></output><input id="weight" type="range" min="30" max="150" value="75"></label><p id="sagLive" style="color:#9debd3;line-height:1.6"></p></div>')
 $('course').onclick=()=>{
- challenge=!challenge;raceKey=challenge?'epic-block-25-v1':'epic60-free-v3'
+ challenge=!challenge;reload()
+}
+$('height').onclick=()=>{
+ box.size=blockSizes[(blockSizes.indexOf(box.size)+1)%blockSizes.length];challenge=true;reload()
+}
+function reload(){
+ raceKey=challenge?blockKey():'epic60-rider-v1'
  best=null;try{best=JSON.parse(localStorage.getItem(raceKey))}catch{}
  switchMode(false)
 }
@@ -15,6 +23,7 @@ function prepare(){
  $('raceBox').hidden=labMode||dropMode
  if($('raceBox').hidden)return
  $('course').textContent=challenge?'切回原賽道':'挑戰方塊'
+ $('height').textContent='方塊 '+Math.round(box.size*100)+' cm'
  $('benchmark').textContent=challenge?'自動踩踏・手動跳':'全程踩踏'
  tabs('td');rem=0
  $('weight').value=riderKg;$('weightOut').textContent=riderKg+' kg'
@@ -24,21 +33,17 @@ const stamp=n=>n==null?'—':(n/360).toFixed(3)+' s'
 function raceStep(){
  if(r.fail)return
  if(!lap.n&&!lap.auto&&!held.ArrowUp){
-  if(held.KeyW||held.KeyA||held.KeyS||held.KeyD||r.jump||lap.moving){
-   lap.moving=true;r.step(1/360,held);r.x=r.v=r.loss=r.roll=0
+  if(held.KeyW||held.KeyA||held.KeyS||held.KeyD||held.Space||held.aim||lap.moving){
+   lap.moving=true;r.step(1/360,held);r.place(0,0);r.loss=r.roll=0
   }
   return
  }
- r.step(1/360,lap.auto?{ArrowUp:true}:held)
+ // Block auto run keeps body input; the open course benchmark is a fixed input.
+ r.step(1/360,lap.auto?(challenge?{...held,ArrowUp:true,ArrowDown:false,KeyQ:false,KeyE:false}:{ArrowUp:true}):held)
  if(challenge)checkBlock(r)
  lap.n++
  if(lap.n%6===1&&lap.n<43200){
- let c=cos(r.t),s=sin(r.t)
- let pos=([x,y])=>{
- let a=x/1000-.15844-.19*r.hip+.028*r.bend,b=y/1000-.661+.105*r.bend
- return [r.x+a*c-b*s,r.y+a*s+b*c]
- }
- lap.trace.push([solve(r.ax[0].u).a,fork(r.ax[1].u),[0,0],[-125,440],[430,560]].flatMap(pos).map(a=>+a.toFixed(4)))
+ lap.trace.push([solve(r.ax[0].u).a,fork(r.ax[1].u),[0,0],[-125,440],[430,560]].flatMap(p=>r.world(p)).map(a=>+a.toFixed(4)))
  }
  if(r.x>=20*(1+lap.split.length))lap.split.push(lap.n)
  if(r.x>=60&&(!best||lap.n<best.n)){
@@ -63,12 +68,12 @@ function hud(){
  }
  $('stops').textContent=r.ax.map((w,i)=>(i?'E 前煞 ':'Q 後煞 ')+(w.braking?Math.round(w.brakeN)+' N':'—')).join('　')
  $('balanceRead').textContent='重心　'+(r.hip<-.02?'後移':r.hip>.02?'前移':'居中')+'　'+(r.bend>.02?'下壓':r.bend<-.02?'伸展':'自然')
- let cue=r.x>=4.65&&r.x<=5.3&&!r.jump&&!r.air
- $('tip').textContent=!challenge?'原賽道':r.hit?r.hit+'撞到方塊　R 重來':r.clear?'✓ 雙輪通過': '8 m 方塊挑戰　25 cm。基準車全速踩踏，約 5 m 按空白鍵或「跳」。'
- let status=r.hit?r.hit+'撞箱 · R 重來':challenge&&cue?'現在跳！':lap.pb?'個人最佳':r.fail?(r.x>=60?'完賽':'失衡'):lap.auto?'自動踩踏':n?'手動':'按 ↑ 起跑'
+ let early=!r.air&&r.x>=zone.crouch&&r.x<zone.release&&!r.crouched,cue=!r.air&&r.crouched&&r.x>=zone.release&&r.x<=zone.late
+ $('tip').textContent=!challenge?'原賽道':r.hit?r.hit+'撞到方塊　R 重來':r.clear?'✓ 雙輪通過': '8 m 方塊挑戰　'+Math.round(box.size*100)+' cm。全速踩踏，綠區前按住空白鍵（或往下拖）下壓，進綠區放開蹬起。'
+ let status=r.hit?r.hit+'撞箱 · R 重來':challenge&&cue?'放開！':challenge&&early?'下壓':r.crash?r.crash:lap.pb?'個人最佳':r.fail?(r.x>=60?'完賽':'失衡'):lap.auto?'自動踩踏':n?'手動':'按 ↑ 起跑'
  if(challenge&&!r.clear&&!r.hit&&!r.fail){
- let t=cue?'空白鍵　跳！':r.jump||r.air?'越障中':r.x<4.65?'準備跳　'+(4.65-r.x).toFixed(1)+' m':'方塊　'+max(0,box.x-r.x).toFixed(1)+' m'
- pen.save();pen.font='bold 15px system-ui';pen.fillStyle=cue?'#c04b10':'#103d42';pen.fillRect(W/2-81,H*.245,162,32);pen.fillStyle='white';pen.textAlign='center';pen.fillText(t,W/2,H*.245+21);pen.restore()
+ let t=cue?'放開　蹬起！':early?'按住空白鍵　下壓':r.air?'越障中':r.x<zone.crouch?'準備下壓　'+(zone.crouch-r.x).toFixed(1)+' m':'方塊　'+max(0,box.x-r.x).toFixed(1)+' m'
+ pen.save();pen.font='bold 15px system-ui';pen.fillStyle=cue?'#c04b10':early?'#2f7a6d':'#103d42';pen.fillRect(W/2-81,H*.245,162,32);pen.fillStyle='white';pen.textAlign='center';pen.fillText(t,W/2,H*.245+21);pen.restore()
  }
  $('clock').textContent=stamp(n)+'　'+status
  $('msg').textContent=stamp(n)+'　'+status+'　'+(r.v*3.6).toFixed(1)+' km/h　'+min(60,r.x).toFixed(1)+' m'

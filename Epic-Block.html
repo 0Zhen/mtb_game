@@ -130,26 +130,61 @@ function tire(x){
 }
 const tune=[.26,.48,.25,.46],psi=[24,21]
 const factor=ratio(34),spring=[466/(solve(34).s*.001*factor),397*sn/.027]
+// Bike and rider are separate bodies. Frame coordinates in m, BB origin, X forward, Y up.
+// Bike COM and pitch inertia are estimates. Rider is a point mass held by hands and feet.
+const BIKE={kg:13,I:1.8,com:[.20,.30]}
+// Limbs: PD actuator toward a target offset from home, with force limits in body weights.
+// reach/height: limb range from home (back, forward) and (down, up). Stops are stiff beyond it.
+// Rider body pitch: inertia kg·m² per kg. Hands and feet apply a torque between rider and bike toward a relative
+// angle: lean back → bike nose up to tilt[1] rad, lean forward → nose down to tilt[0]. torque: limit N·m per kg.
+// speed: max target speed, m/s. sink: max lowering speed except while tucking. Space: hold to crouch, release to extend (pop s) then tuck the bike up until a wheel lands (tuck s at most).
+const RIDER={home:[.1512,.7236],reach:[-.28,.24],height:[-.28,.14],hz:3,zeta:.8,push:2,pull:.8,side:1,stop:150000,stopDamp:2500,move:.05,speed:3.5,sink:1.5,pop:.3,tuck:.8,
+ inertia:.14,tilt:[.3,.35],tiltHz:4,tiltZeta:.7,torque:2.4,tiltStop:.6}
 class Rig{
  constructor(){
- this.loss=0;this.roll=0;this.x=0;this.v=0;this.y=.961;this.vy=0;this.t=.008;this.L=0;this.hip=0;this.bend=0;this.crank=0;this.charge=0;this.jump=0;this.air=0;this.fail=false
- Object.assign(this,staticPose())
+ this.loss=0;this.roll=0;this.x=0;this.v=0;this.vy=0;this.w=0;this.hip=0;this.bend=0;this.crank=0;this.air=0;this.fail=false
+ this.aim=[0,0];this.aimV=[0,0];this.pop=0;this.tuck=0;this.crouched=false;this.limb=[0,0]
+ let s=staticPose(),c=comFrame(),C=cos(s.t),S=sin(s.t),rot=([a,b])=>[a*C-b*S,a*S+b*C]
+ // staticPose gives the combined COM height. Place bike and rider around it.
+ let o=rot(c);this.t=s.t;this.ax=s.ax
+ let b=rot(BIKE.com),h=rot(RIDER.home)
+ this.y=s.y-o[1]+b[1];this.x=-o[0]+b[0]
+ this.p=[this.x-b[0]+h[0],this.y-b[1]+h[1]];this.q=[0,0];this.phi=this.t;this.pw=0
+ }
+ // Frame point in mm to world m.
+ world([a,b]){
+  let C=cos(this.t),S=sin(this.t),x=a/1000-BIKE.com[0],y=b/1000-BIKE.com[1]
+  return [this.x+x*C-y*S,this.y+x*S+y*C]
+ }
+ origin(){return this.world([0,0])}
+ // Move bike and rider together to bike COM x, forward speed v.
+ place(x,v=this.v){this.p[0]+=x-this.x;this.q[0]+=v-this.v;this.x=x;this.v=v}
+ // Rider offset from home in the bike frame, m.
+ offset(){
+  let C=cos(this.t),S=sin(this.t),dx=this.p[0]-this.x,dy=this.p[1]-this.y
+  return [dx*C+dy*S+BIKE.com[0]-RIDER.home[0],-dx*S+dy*C+BIKE.com[1]-RIDER.home[1]]
  }
  step(dt,keys){
  if(this.fail)return
- let push=keys.KeyW||this.jump>0&&this.jump<.1,press=keys.KeyS||this.jump>=.1
- this.hip+=((+!!keys.KeyD-!!keys.KeyA)-this.hip)*dt*8
- this.bend+=((press?1:push?-.65:0)-this.bend)*dt*10
- this.charge=clamp(this.charge+(press?3:-1.7)*dt)
- let brakes=[keys.KeyQ||keys.ArrowDown,keys.KeyE||keys.ArrowDown],brake=brakes.some(Boolean), pedal=keys.ArrowUp&&!brake
+ const R=RIDER,mr=riderKg,mb=BIKE.kg,g=9.81
+ // Body target. Drag aim wins over keys. Space: hold to crouch, release to extend.
+ if(keys.Space){this.crouched=true;this.pop=this.tuck=0}
+ else if(this.crouched){this.crouched=false;this.pop=R.pop}
+ if(this.pop>0){this.pop=max(0,this.pop-dt);if(!this.pop||this.offset()[1]>R.height[1]-.01){this.pop=0;this.tuck=R.tuck}}
+ else if(this.tuck>0){this.tuck=max(0,this.tuck-dt);if(this.tuck<R.tuck-.1&&this.ax.some(w=>w.Fz>0))this.tuck=0}
+ let goal=keys.aim?[...keys.aim]:[!!keys.KeyD-!!keys.KeyA,!!keys.KeyW-!!keys.KeyS]
+ if(keys.Space||this.tuck>0)goal[1]=-1;else if(this.pop>0)goal[1]=1
+ goal=[clamp(goal[0],-1,1)*(goal[0]>0?R.reach[1]:-R.reach[0]),clamp(goal[1],-1,1)*(goal[1]>0?R.height[1]:-R.height[0])]
+ for(let k=0;k<2;k++){this.aimV[k]=clamp((goal[k]-this.aim[k])/R.move,k&&!this.tuck?-R.sink:-R.speed,R.speed);this.aim[k]+=this.aimV[k]*dt}
+ let brakes=[keys.KeyQ||keys.ArrowDown,keys.KeyE||keys.ArrowDown],brake=brakes.some(Boolean),pedal=keys.ArrowUp&&!brake
  const {dx:cs,dy:sn}=dims()
- let force=0,torque=0,forward=0,C=cos(this.t),S=sin(this.t),h=.62-.105*this.bend,xg=.19*this.hip-.028*this.bend
+ let force=0,torque=0,forward=0,C=cos(this.t),S=sin(this.t)
  for(let i=0;i<2;i++){
  let w=this.ax[i],cap=i?active.forkMax:rearMax
  const gap=u=>{
- let [a,b]=i?fork(u):solve(u).a,x=(a-158.44)/1000-xg,y=(b-41)/1000-h
+ let [a,b]=i?fork(u):solve(u).a,x=a/1000-BIKE.com[0],y=b/1000-BIKE.com[1]
  w.rx=x*C-y*S;w.ry=x*S+y*C
- return (this.dropping?.37:tire(this.x+w.rx))-this.y-w.ry
+ return tire(this.x+w.rx)-this.y-w.ry
  }
  // Series tire and suspension. Local linearization of axle motion and damper.
  let raw=gap(0),old=w.u,off=gap(old),j=i?1:ratio(old)
@@ -171,23 +206,56 @@ class Rig{
  let mu=.89*clamp(1-1.7*max(0,.88-psi[i]/(i?21:24))**2,.28,1)
  w.lever=brakes[i]?min(1,(w.lever||0)+dt/.18):0
  let Fx=clamp(brakes[i]?-(i?370:210)*w.lever:pedal&&!i?min(290,1150/max(1,this.v)):0,-mu*Fz,mu*Fz)
- if(brake)Fx=max(Fx,-this.v*(13+riderKg)/dt*(brakes[0]&&brakes[1]?(i?370:210)/580:1))
+ if(brake)Fx=max(Fx,-this.v*(mb+mr)/dt*(brakes[0]&&brakes[1]?(i?370:210)/580:1))
  w.braking=!!brakes[i];w.brakeN=max(0,-Fx)
  force+=Fz;forward+=Fx-Fz*slope
  torque+=w.rx*Fz-(w.ry-.37)*Fx+w.ry*slope*Fz
  Object.assign(w,{u,s,Fz,excess,raw,j})
  }
- if(this.jump>0)this.jump=max(0,this.jump-dt)
- if(push&&!press&&this.charge>.1&&force>1){this.vy+=1.4+this.charge*1.8+(this.jump>0&&typeof challenge!=="undefined"&&challenge?1.45:0);this.L-=24*this.hip;this.charge=0}
- this.air=force<1?this.air+dt:0
- if(force>0)torque-=this.L*min(48,force/500+max(0,force-2500)/300)
- this.L+=torque*dt;this.t+=dt*this.L/(32*(13+riderKg)/88-4.2*this.bend+2*this.hip**2)
- this.vy+=dt*(force/(13+riderKg)-9.81);this.y+=dt*this.vy
- this.v=clamp(this.v+dt*(forward/(13+riderKg)-(.42-.09*this.bend-.04*this.hip)*this.v**2/(13+riderKg)),0,14)
- this.x+=dt*this.v
- if(pedal&&!this.air)this.crank=(this.crank+dt*this.v/.74/tau)%1
- if(abs(this.t)>1.16&&force>1||this.y<road(this.x)||this.x>=60)this.fail=true
+ // Limb force on the rider, bike frame. Gravity feedforward + PD, then limits, then stops.
+ let dX=this.p[0]-this.x,dY=this.p[1]-this.y
+ let f=[dX*C+dY*S,-dX*S+dY*C],fv=[this.q[0]-this.v,this.q[1]-this.vy]
+ let fd=[fv[0]*C+fv[1]*S+this.w*f[1],-fv[0]*S+fv[1]*C-this.w*f[0]]
+ let home=[RIDER.home[0]-BIKE.com[0],RIDER.home[1]-BIKE.com[1]],e=[home[0]+this.aim[0]-f[0],home[1]+this.aim[1]-f[1]]
+ let wn=tau*R.hz,kp=mr*wn*wn,kd=2*R.zeta*mr*wn
+ let F=[S*mr*g+kp*e[0]+kd*(this.aimV[0]-fd[0]),C*mr*g+kp*e[1]+kd*(this.aimV[1]-fd[1])]
+ F=[clamp(F[0],-R.side*mr*g,R.side*mr*g),clamp(F[1],-R.pull*mr*g,R.push*mr*g)]
+ let lims=[R.reach,R.height]
+ for(let k=0;k<2;k++){
+  let rel=f[k]-home[k],over=rel<lims[k][0]?rel-lims[k][0]:rel>lims[k][1]?rel-lims[k][1]:0
+  if(over)F[k]+=-R.stop*over-R.stopDamp*fd[k]
  }
+ this.limb=F
+ let Fw=[F[0]*C-F[1]*S,F[0]*S+F[1]*C]
+ // Reaction on the bike acts along a line through the rider point mass.
+ torque-=dX*Fw[1]-dY*Fw[0]
+ // Hands and feet torque between rider body and bike.
+ let Ir=R.inertia*mr,red=BIKE.I*Ir/(BIKE.I+Ir),tw=tau*R.tiltHz,n=this.aim[0]/(this.aim[0]>0?R.reach[1]:-R.reach[0])
+ let rel=this.t-this.phi,relw=this.w-this.pw,goalT=-n*(n>0?R.tilt[0]:R.tilt[1])
+ let Tq=clamp(red*tw*tw*(goalT-rel)-2*R.tiltZeta*red*tw*relw,-R.torque*mr,R.torque*mr)
+ if(abs(rel)>R.tiltStop)Tq-=5000*(rel-Math.sign(rel)*R.tiltStop)+40*relw
+ torque+=Tq;this.pw-=Tq*dt/Ir;this.phi+=this.pw*dt
+ let off=this.offset()
+ this.hip=off[0]/.135;this.bend=-off[1]/.117
+ let crouch=clamp(this.bend,-.65,1),lean=clamp(this.hip,-1,1)
+ let drag=(.42-.09*crouch-.04*lean)*this.q[0]*abs(this.q[0])
+ this.air=force<1?this.air+dt:0
+ // Ground contact pitch damping, carried over from the single-body model.
+ if(force>0)torque-=this.w*BIKE.I*min(48,force/500+max(0,force-2500)/300)
+ this.w+=torque*dt/BIKE.I;this.t+=this.w*dt
+ this.vy+=dt*((force-Fw[1])/mb-g);this.y+=dt*this.vy
+ this.v=clamp(this.v+dt*(forward-Fw[0])/mb,0,14);this.x+=dt*this.v
+ this.q[0]+=dt*(Fw[0]-drag)/mr;this.q[1]+=dt*(Fw[1]/mr-g)
+ this.p[0]+=dt*this.q[0];this.p[1]+=dt*this.q[1]
+ if(pedal&&!this.air)this.crank=(this.crank+dt*this.v/.74/tau)%1
+ if(this.p[1]<road(this.p[0])+.25)this.crash='騎士落地'
+ if(abs(this.t)>1.16&&force>1||this.y<road(this.x)||this.crash||this.x>=60)this.fail=true
+ }
+}
+// Combined COM in the frame, m.
+function comFrame(){
+ let m=riderKg+BIKE.kg
+ return [0,1].map(k=>(BIKE.com[k]*BIKE.kg+RIDER.home[k]*riderKg)/m)
 }
 
 // Balance vertical load, pitch moment and tire deflection at standstill.
@@ -195,7 +263,7 @@ function staticPose(){
  let t=0,y=.99,u=[0,0],load=[0,0],z=[0,0]
  for(let k=0;k<12;k++){
   let C=cos(t),S=sin(t)
-  let pts=[solve(u[0]).a,fork(u[1])].map(([a,b])=>[a/1000-.15844,b/1000-.661])
+  let c=comFrame(),pts=[solve(u[0]).a,fork(u[1])].map(([a,b])=>[a/1000-c[0],b/1000-c[1]])
   let [l,r]=pts.map(([x,h])=>x*C-h*S)
   let f=clamp(-l/(r-l))
   for(let i=0;i<2;i++){
@@ -449,14 +517,13 @@ function experiment(h){
  return {tipped,samples,first,peak,rebound,bounce,peakAt,h,settings:settings(h),empty,H,kg,top,count,hits,settle:tipped?"翻覆，停止計算":last>4032?'超過觀測期':((last/4-first)/360).toFixed(2)+' s'}
 }
 ;let challenge=true
-const box={x:8,size:.25}
+// Block heights a real bunny hop can clear in this model; zones mark crouch and release (bike COM x, m).
+const box={x:8,size:.15},blockSizes=[.15,.2,.25],zone={crouch:3.9,release:5,late:5.3}
 function checkBlock(q){
  if(q.clear||q.x<box.x-6)return
- let c=cos(q.t),s=sin(q.t),edge=box.x+box.size,passed=true
+ let edge=box.x+box.size,passed=true
  for(let i=0;i<2;i++){
- let [a,b]=i?fork(q.ax[i].u):solve(q.ax[i].u).a
- let dx=a/1000-.15844-.19*q.hip+.028*q.bend,dy=b/1000-.661+.105*q.bend
- let x=q.x+dx*c-dy*s,y=q.y+dx*s+dy*c
+ let [x,y]=q.world(i?fork(q.ax[i].u):solve(q.ax[i].u).a)
  if(x<=edge+.37)passed=false
  if(hypot(x-clamp(x,box.x,edge),y-clamp(y,0,box.size))<=.37){
  q.hit=i?'前輪':'後輪';q.fail=true;q.v=0;return
@@ -476,18 +543,26 @@ function drawBlock(){
  ctx.beginPath();ctx.moveTo(z,y+w*.65);ctx.lineTo(z+w*.13,y+w*.35);ctx.lineTo(z+w*.26,y+w*.35);ctx.lineTo(z+w*.13,y+w*.65);ctx.fill()
  }
  ctx.fillStyle='#99431c';ctx.textAlign='center';ctx.font='bold 14px system-ui'
- ctx.fillText('25 cm',x+w/2,y-12)
- let [a,b]=pix(4.65,0)
- ctx.fillStyle='#007863';ctx.fillRect(a,b,.65*scale,6)
- ctx.fillText('起跳',a+.325*scale,b+26)
+ ctx.fillText(Math.round(box.size*100)+' cm',x+w/2,y-12)
+ let [a,b]=pix(zone.crouch,0),[c]=pix(zone.release,0),[d]=pix(zone.late,0)
+ ctx.fillStyle='#9cc9bd';ctx.fillRect(a,b,c-a,6);ctx.fillText('下壓',(a+c)/2,b+26)
+ ctx.fillStyle='#007863';ctx.fillRect(c,b,d-c,6);ctx.fillText('放開',(c+d)/2,b+44)
  ctx.restore()
 }
-;let raceKey='epic-block-25-v1'
+;// Rider body model v1: records from the single-body model are not comparable.
+const blockKey=()=>'epic-rider-block-'+Math.round(box.size*100)+'-v1'
+let raceKey=blockKey()
 let best=null,lap=null
 try{best=JSON.parse(localStorage.getItem(raceKey))}catch{}
-$('setup').insertAdjacentHTML('beforebegin','<div id="raceBox" hidden><small>60 M　 /　 計時試騎</small><button id="course">切回原賽道</button><p id="tip" style="color:#ffcd88"></p><strong id="clock"></strong><div id="records"></div><button id="benchmark">全程踩踏</button> <button id="ghost">幽靈開</button><div id="stops"></div><div id="balanceRead"></div><p id="energy"></p><label>騎士體重 <output id="weightOut"></output><input id="weight" type="range" min="30" max="150" value="75"></label><p id="sagLive" style="color:#9debd3;line-height:1.6"></p></div>')
+$('setup').insertAdjacentHTML('beforebegin','<div id="raceBox" hidden><small>60 M　 /　 計時試騎</small><button id="course">切回原賽道</button> <button id="height"></button><p id="tip" style="color:#ffcd88"></p><strong id="clock"></strong><div id="records"></div><button id="benchmark">全程踩踏</button> <button id="ghost">幽靈開</button><div id="stops"></div><div id="balanceRead"></div><p id="energy"></p><label>騎士體重 <output id="weightOut"></output><input id="weight" type="range" min="30" max="150" value="75"></label><p id="sagLive" style="color:#9debd3;line-height:1.6"></p></div>')
 $('course').onclick=()=>{
- challenge=!challenge;raceKey=challenge?'epic-block-25-v1':'epic60-free-v3'
+ challenge=!challenge;reload()
+}
+$('height').onclick=()=>{
+ box.size=blockSizes[(blockSizes.indexOf(box.size)+1)%blockSizes.length];challenge=true;reload()
+}
+function reload(){
+ raceKey=challenge?blockKey():'epic60-rider-v1'
  best=null;try{best=JSON.parse(localStorage.getItem(raceKey))}catch{}
  switchMode(false)
 }
@@ -499,6 +574,7 @@ function prepare(){
  $('raceBox').hidden=labMode||dropMode
  if($('raceBox').hidden)return
  $('course').textContent=challenge?'切回原賽道':'挑戰方塊'
+ $('height').textContent='方塊 '+Math.round(box.size*100)+' cm'
  $('benchmark').textContent=challenge?'自動踩踏・手動跳':'全程踩踏'
  tabs('td');rem=0
  $('weight').value=riderKg;$('weightOut').textContent=riderKg+' kg'
@@ -508,21 +584,17 @@ const stamp=n=>n==null?'—':(n/360).toFixed(3)+' s'
 function raceStep(){
  if(r.fail)return
  if(!lap.n&&!lap.auto&&!held.ArrowUp){
-  if(held.KeyW||held.KeyA||held.KeyS||held.KeyD||r.jump||lap.moving){
-   lap.moving=true;r.step(1/360,held);r.x=r.v=r.loss=r.roll=0
+  if(held.KeyW||held.KeyA||held.KeyS||held.KeyD||held.Space||held.aim||lap.moving){
+   lap.moving=true;r.step(1/360,held);r.place(0,0);r.loss=r.roll=0
   }
   return
  }
- r.step(1/360,lap.auto?{ArrowUp:true}:held)
+ // Block auto run keeps body input; the open course benchmark is a fixed input.
+ r.step(1/360,lap.auto?(challenge?{...held,ArrowUp:true,ArrowDown:false,KeyQ:false,KeyE:false}:{ArrowUp:true}):held)
  if(challenge)checkBlock(r)
  lap.n++
  if(lap.n%6===1&&lap.n<43200){
- let c=cos(r.t),s=sin(r.t)
- let pos=([x,y])=>{
- let a=x/1000-.15844-.19*r.hip+.028*r.bend,b=y/1000-.661+.105*r.bend
- return [r.x+a*c-b*s,r.y+a*s+b*c]
- }
- lap.trace.push([solve(r.ax[0].u).a,fork(r.ax[1].u),[0,0],[-125,440],[430,560]].flatMap(pos).map(a=>+a.toFixed(4)))
+ lap.trace.push([solve(r.ax[0].u).a,fork(r.ax[1].u),[0,0],[-125,440],[430,560]].flatMap(p=>r.world(p)).map(a=>+a.toFixed(4)))
  }
  if(r.x>=20*(1+lap.split.length))lap.split.push(lap.n)
  if(r.x>=60&&(!best||lap.n<best.n)){
@@ -547,12 +619,12 @@ function hud(){
  }
  $('stops').textContent=r.ax.map((w,i)=>(i?'E 前煞 ':'Q 後煞 ')+(w.braking?Math.round(w.brakeN)+' N':'—')).join('　')
  $('balanceRead').textContent='重心　'+(r.hip<-.02?'後移':r.hip>.02?'前移':'居中')+'　'+(r.bend>.02?'下壓':r.bend<-.02?'伸展':'自然')
- let cue=r.x>=4.65&&r.x<=5.3&&!r.jump&&!r.air
- $('tip').textContent=!challenge?'原賽道':r.hit?r.hit+'撞到方塊　R 重來':r.clear?'✓ 雙輪通過': '8 m 方塊挑戰　25 cm。基準車全速踩踏，約 5 m 按空白鍵或「跳」。'
- let status=r.hit?r.hit+'撞箱 · R 重來':challenge&&cue?'現在跳！':lap.pb?'個人最佳':r.fail?(r.x>=60?'完賽':'失衡'):lap.auto?'自動踩踏':n?'手動':'按 ↑ 起跑'
+ let early=!r.air&&r.x>=zone.crouch&&r.x<zone.release&&!r.crouched,cue=!r.air&&r.crouched&&r.x>=zone.release&&r.x<=zone.late
+ $('tip').textContent=!challenge?'原賽道':r.hit?r.hit+'撞到方塊　R 重來':r.clear?'✓ 雙輪通過': '8 m 方塊挑戰　'+Math.round(box.size*100)+' cm。全速踩踏，綠區前按住空白鍵（或往下拖）下壓，進綠區放開蹬起。'
+ let status=r.hit?r.hit+'撞箱 · R 重來':challenge&&cue?'放開！':challenge&&early?'下壓':r.crash?r.crash:lap.pb?'個人最佳':r.fail?(r.x>=60?'完賽':'失衡'):lap.auto?'自動踩踏':n?'手動':'按 ↑ 起跑'
  if(challenge&&!r.clear&&!r.hit&&!r.fail){
- let t=cue?'空白鍵　跳！':r.jump||r.air?'越障中':r.x<4.65?'準備跳　'+(4.65-r.x).toFixed(1)+' m':'方塊　'+max(0,box.x-r.x).toFixed(1)+' m'
- pen.save();pen.font='bold 15px system-ui';pen.fillStyle=cue?'#c04b10':'#103d42';pen.fillRect(W/2-81,H*.245,162,32);pen.fillStyle='white';pen.textAlign='center';pen.fillText(t,W/2,H*.245+21);pen.restore()
+ let t=cue?'放開　蹬起！':early?'按住空白鍵　下壓':r.air?'越障中':r.x<zone.crouch?'準備下壓　'+(zone.crouch-r.x).toFixed(1)+' m':'方塊　'+max(0,box.x-r.x).toFixed(1)+' m'
+ pen.save();pen.font='bold 15px system-ui';pen.fillStyle=cue?'#c04b10':early?'#2f7a6d':'#103d42';pen.fillRect(W/2-81,H*.245,162,32);pen.fillStyle='white';pen.textAlign='center';pen.fillText(t,W/2,H*.245+21);pen.restore()
  }
  $('clock').textContent=stamp(n)+'　'+status
  $('msg').textContent=stamp(n)+'　'+status+'　'+(r.v*3.6).toFixed(1)+' km/h　'+min(60,r.x).toFixed(1)+' m'
@@ -589,7 +661,7 @@ function switchMode(b){
  if(dropMode&&loadMode==='empty'){loadMode='fixed';$('load').value='fixed';updateLoad()}dropMode=false;$('auto').hidden=false;dropUI();$('reset').textContent='重設'
  labMode=b;prepare();zoom=false;$('zoom').textContent='放大連桿';$('zoom').hidden=!b;r=new Rig();graph();neutral();paused=false;setAuto(false)
  $('stroke').hidden=!b;$('lab').classList.toggle('on',b);$('run').classList.toggle('on',!b)
- $('keys').textContent=b?'拖動右側行程滑桿，或播放循環壓縮':'↑ 踩　↓ 雙煞　Q 後煞 E 前煞　WASD 重心　空白跳'
+ $('keys').textContent=b?'拖動右側行程滑桿，或播放循環壓縮':'↑ 踩　↓ 雙煞　Q 後煞 E 前煞　拖曳或 WASD 移重心　空白鍵按住下壓、放開起跳'
  if(!b)document.querySelector('aside').classList.remove('open')
 }
 $('run').onclick=()=>switchMode(false);$('lab').onclick=()=>switchMode(true)
@@ -605,12 +677,32 @@ function press(k){
  if(k==='KeyR')return $('reset').click()
  if(k==='KeyP')return $('auto').click()
  if(labMode&&['ArrowUp','Space'].includes(k))switchMode(false)
- if(k==='Space'&&!r.air&&!r.jump)r.jump=.31
  held[k]=true
 }
 onkeydown=e=>{if($("custom").open)return;if(e.target.tagName==='INPUT'&&e.code.startsWith('Arrow'))return;if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();if(!e.repeat)press(e.code)}
 onkeyup=e=>held[e.code]=false;onblur=()=>held={}
 document.querySelectorAll('[data-k]').forEach(a=>{a.onpointerdown=e=>{a.setPointerCapture(e.pointerId);press(a.dataset.k)};a.onlostpointercapture=()=>held[a.dataset.k]=false})
+// Drag on the scene to place the rider target: right = forward, up = extend. Release returns to neutral.
+const pad={radius:80,start:null},scene=$('ground').parentElement
+scene.style.touchAction='none'
+scene.addEventListener('pointerdown',e=>{
+ if(labMode||dropMode||e.target.closest('button,header,footer,#control'))return
+ scene.setPointerCapture(e.pointerId);pad.start=[e.clientX,e.clientY];held.aim=[0,0]
+})
+scene.addEventListener('pointermove',e=>{
+ if(!pad.start)return
+ held.aim=[clamp((e.clientX-pad.start[0])/pad.radius,-1,1),clamp((pad.start[1]-e.clientY)/pad.radius,-1,1)]
+})
+for(let n of ['pointerup','pointercancel','lostpointercapture'])scene.addEventListener(n,()=>{pad.start=null;delete held.aim})
+function drawPad(){
+ if(!pad.start||labMode||dropMode)return
+ let box=scene.getBoundingClientRect(),x=pad.start[0]-box.left,y=pad.start[1]-box.top,R=pad.radius,o=r.offset()
+ let now=[o[0]/(o[0]>0?RIDER.reach[1]:-RIDER.reach[0]),o[1]/(o[1]>0?RIDER.height[1]:-RIDER.height[0])]
+ pen.save();pen.strokeStyle='#10665899';pen.lineWidth=2;pen.strokeRect(x-R,y-R,2*R,2*R)
+ pen.beginPath();pen.moveTo(x-R,y);pen.lineTo(x+R,y);pen.moveTo(x,y-R);pen.lineTo(x,y+R);pen.strokeStyle='#10665844';pen.stroke()
+ pen.beginPath();pen.arc(x+now[0]*R,y-now[1]*R,9,0,tau);pen.strokeStyle='#ed8c23';pen.lineWidth=3;pen.stroke()
+ pen.restore();dot([x+held.aim[0]*R,y-held.aim[1]*R],'#106d63',7)
+}
 function pix(x,y){return [W/2+(x-cx)*scale,H/2-(y-cy)*scale]}
 function line(c,p,color,w=1){c.beginPath();p.forEach(v=>c.lineTo(...v));c.strokeStyle=color;c.lineWidth=w;c.stroke()}
 function dot(p,color,s=4){pen.beginPath();pen.arc(...p,s,0,tau);pen.fillStyle=color;pen.fill();pen.strokeStyle='#fff';pen.lineWidth=1.5;pen.stroke()}
@@ -641,8 +733,10 @@ function render(){
  cycle.rotation.z=labMode?0:r.t
  if(labMode)cycle.position.set(0,0,0)
  else{
-  body.shift=r.hip;body.bend=body.crouch=r.bend;body.theta=r.t;poseBody()
-  cycle.position.copy(V(r.x,r.y,0).sub(V(dropMode?.15844:.15844+.19*r.hip-.028*r.bend,dropMode?current.H+.041:.661-.105*r.bend,0).applyQuaternion(cycle.quaternion)))
+  // Pose ranges of the mesh are narrower than the rider model; clamp for display only.
+  body.shift=clamp(r.hip,-1.5,1.5);body.bend=body.crouch=clamp(r.bend,-.8,1.8);body.theta=r.t;poseBody()
+  if(dropMode&&!current.ready)cycle.position.copy(V(r.x,r.y,0).sub(V(.15844,current.H+.041,0).applyQuaternion(cycle.quaternion)))
+  else{let o=r.origin();cycle.position.set(o[0],o[1],0)}
  }
  ctx.clearRect(0,0,W,H);pen.clearRect(0,0,W,H)
  let grid=labMode?.1:.5
@@ -654,6 +748,7 @@ function render(){
  }
  if(!labMode&&!dropMode)drawBlock()
  renderer.render(bikeScene,cam)
+ drawPad()
  function pp(p){let v=V(p[0]/1000,p[1]/1000,0).applyQuaternion(cycle.quaternion).add(cycle.position);return pix(v.x,v.y)}
  if(overlay){
   const teal='#00b797',amber='#ed8c23'
@@ -701,7 +796,7 @@ function graph(){
  const mm=(x,m)=>x.toFixed(1)+' mm　'+(100*x/(m||1)).toFixed(1)+'%'
  const label='靜態下沉 · 人車 '+totalKg()+' kg<br>前叉　'+mm(frontSag,active.forkMax)+'<br>後輪　'+mm(back,rearMax)+'<br>後避震器　'+mm(shaft,active.shockMax)
  $('sag').innerHTML=$('sagLive').innerHTML=label
- if(!labMode&&!dropMode&&lap&&!lap.n)Object.assign(r,pose)
+ if(!labMode&&!dropMode&&lap&&!lap.n)r=new Rig()
 }
 for(let i=0;i<2;i++){
  for(let [k,title,lo,hi,unit] of [['p','氣壓',i?45:100,i?150:295,' psi'],['V','正氣室',i?139:66,i?220:112,' cm³'],['N','負氣室',i?15:9,i?60:34,' cm³']]){

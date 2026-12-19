@@ -12,7 +12,7 @@ function graph(){
  const mm=(x,m)=>x.toFixed(1)+' mm　'+(100*x/(m||1)).toFixed(1)+'%'
  const label='靜態下沉 · 人車 '+totalKg()+' kg<br>前叉　'+mm(frontSag,active.forkMax)+'<br>後輪　'+mm(back,rearMax)+'<br>後避震器　'+mm(shaft,active.shockMax)
  $('sag').innerHTML=$('sagLive').innerHTML=label
- if(!labMode&&!dropMode&&lap&&!lap.n)Object.assign(r,pose)
+ if(!labMode&&!dropMode&&lap&&!lap.n)r=new Rig()
 }
 for(let i=0;i<2;i++){
  for(let [k,title,lo,hi,unit] of [['p','氣壓',i?45:100,i?150:295,' psi'],['V','正氣室',i?139:66,i?220:112,' cm³'],['N','負氣室',i?15:9,i?60:34,' cm³']]){

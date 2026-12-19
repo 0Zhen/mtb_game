@@ -25,7 +25,7 @@ function switchMode(b){
  if(dropMode&&loadMode==='empty'){loadMode='fixed';$('load').value='fixed';updateLoad()}dropMode=false;$('auto').hidden=false;dropUI();$('reset').textContent='重設'
  labMode=b;prepare();zoom=false;$('zoom').textContent='放大連桿';$('zoom').hidden=!b;r=new Rig();graph();neutral();paused=false;setAuto(false)
  $('stroke').hidden=!b;$('lab').classList.toggle('on',b);$('run').classList.toggle('on',!b)
- $('keys').textContent=b?'拖動右側行程滑桿，或播放循環壓縮':'↑ 踩　↓ 雙煞　Q 後煞 E 前煞　WASD 重心　空白跳'
+ $('keys').textContent=b?'拖動右側行程滑桿，或播放循環壓縮':'↑ 踩　↓ 雙煞　Q 後煞 E 前煞　拖曳或 WASD 移重心　空白鍵按住下壓、放開起跳'
  if(!b)document.querySelector('aside').classList.remove('open')
 }
 $('run').onclick=()=>switchMode(false);$('lab').onclick=()=>switchMode(true)
@@ -41,12 +41,32 @@ function press(k){
  if(k==='KeyR')return $('reset').click()
  if(k==='KeyP')return $('auto').click()
  if(labMode&&['ArrowUp','Space'].includes(k))switchMode(false)
- if(k==='Space'&&!r.air&&!r.jump)r.jump=.31
  held[k]=true
 }
 onkeydown=e=>{if($("custom").open)return;if(e.target.tagName==='INPUT'&&e.code.startsWith('Arrow'))return;if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();if(!e.repeat)press(e.code)}
 onkeyup=e=>held[e.code]=false;onblur=()=>held={}
 document.querySelectorAll('[data-k]').forEach(a=>{a.onpointerdown=e=>{a.setPointerCapture(e.pointerId);press(a.dataset.k)};a.onlostpointercapture=()=>held[a.dataset.k]=false})
+// Drag on the scene to place the rider target: right = forward, up = extend. Release returns to neutral.
+const pad={radius:80,start:null},scene=$('ground').parentElement
+scene.style.touchAction='none'
+scene.addEventListener('pointerdown',e=>{
+ if(labMode||dropMode||e.target.closest('button,header,footer,#control'))return
+ scene.setPointerCapture(e.pointerId);pad.start=[e.clientX,e.clientY];held.aim=[0,0]
+})
+scene.addEventListener('pointermove',e=>{
+ if(!pad.start)return
+ held.aim=[clamp((e.clientX-pad.start[0])/pad.radius,-1,1),clamp((pad.start[1]-e.clientY)/pad.radius,-1,1)]
+})
+for(let n of ['pointerup','pointercancel','lostpointercapture'])scene.addEventListener(n,()=>{pad.start=null;delete held.aim})
+function drawPad(){
+ if(!pad.start||labMode||dropMode)return
+ let box=scene.getBoundingClientRect(),x=pad.start[0]-box.left,y=pad.start[1]-box.top,R=pad.radius,o=r.offset()
+ let now=[o[0]/(o[0]>0?RIDER.reach[1]:-RIDER.reach[0]),o[1]/(o[1]>0?RIDER.height[1]:-RIDER.height[0])]
+ pen.save();pen.strokeStyle='#10665899';pen.lineWidth=2;pen.strokeRect(x-R,y-R,2*R,2*R)
+ pen.beginPath();pen.moveTo(x-R,y);pen.lineTo(x+R,y);pen.moveTo(x,y-R);pen.lineTo(x,y+R);pen.strokeStyle='#10665844';pen.stroke()
+ pen.beginPath();pen.arc(x+now[0]*R,y-now[1]*R,9,0,tau);pen.strokeStyle='#ed8c23';pen.lineWidth=3;pen.stroke()
+ pen.restore();dot([x+held.aim[0]*R,y-held.aim[1]*R],'#106d63',7)
+}
 function pix(x,y){return [W/2+(x-cx)*scale,H/2-(y-cy)*scale]}
 function line(c,p,color,w=1){c.beginPath();p.forEach(v=>c.lineTo(...v));c.strokeStyle=color;c.lineWidth=w;c.stroke()}
 function dot(p,color,s=4){pen.beginPath();pen.arc(...p,s,0,tau);pen.fillStyle=color;pen.fill();pen.strokeStyle='#fff';pen.lineWidth=1.5;pen.stroke()}
@@ -77,8 +97,10 @@ function render(){
  cycle.rotation.z=labMode?0:r.t
  if(labMode)cycle.position.set(0,0,0)
  else{
-  body.shift=r.hip;body.bend=body.crouch=r.bend;body.theta=r.t;poseBody()
-  cycle.position.copy(V(r.x,r.y,0).sub(V(dropMode?.15844:.15844+.19*r.hip-.028*r.bend,dropMode?current.H+.041:.661-.105*r.bend,0).applyQuaternion(cycle.quaternion)))
+  // Pose ranges of the mesh are narrower than the rider model; clamp for display only.
+  body.shift=clamp(r.hip,-1.5,1.5);body.bend=body.crouch=clamp(r.bend,-.8,1.8);body.theta=r.t;poseBody()
+  if(dropMode&&!current.ready)cycle.position.copy(V(r.x,r.y,0).sub(V(.15844,current.H+.041,0).applyQuaternion(cycle.quaternion)))
+  else{let o=r.origin();cycle.position.set(o[0],o[1],0)}
  }
  ctx.clearRect(0,0,W,H);pen.clearRect(0,0,W,H)
  let grid=labMode?.1:.5
@@ -90,6 +112,7 @@ function render(){
  }
  if(!labMode&&!dropMode)drawBlock()
  renderer.render(bikeScene,cam)
+ drawPad()
  function pp(p){let v=V(p[0]/1000,p[1]/1000,0).applyQuaternion(cycle.quaternion).add(cycle.position);return pix(v.x,v.y)}
  if(overlay){
   const teal='#00b797',amber='#ed8c23'

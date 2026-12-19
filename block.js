@@ -1,12 +1,11 @@
 let challenge=true
-const box={x:8,size:.25}
+// Block heights a real bunny hop can clear in this model; zones mark crouch and release (bike COM x, m).
+const box={x:8,size:.15},blockSizes=[.15,.2,.25],zone={crouch:3.9,release:5,late:5.3}
 function checkBlock(q){
  if(q.clear||q.x<box.x-6)return
- let c=cos(q.t),s=sin(q.t),edge=box.x+box.size,passed=true
+ let edge=box.x+box.size,passed=true
  for(let i=0;i<2;i++){
- let [a,b]=i?fork(q.ax[i].u):solve(q.ax[i].u).a
- let dx=a/1000-.15844-.19*q.hip+.028*q.bend,dy=b/1000-.661+.105*q.bend
- let x=q.x+dx*c-dy*s,y=q.y+dx*s+dy*c
+ let [x,y]=q.world(i?fork(q.ax[i].u):solve(q.ax[i].u).a)
  if(x<=edge+.37)passed=false
  if(hypot(x-clamp(x,box.x,edge),y-clamp(y,0,box.size))<=.37){
  q.hit=i?'前輪':'後輪';q.fail=true;q.v=0;return
@@ -26,9 +25,9 @@ function drawBlock(){
  ctx.beginPath();ctx.moveTo(z,y+w*.65);ctx.lineTo(z+w*.13,y+w*.35);ctx.lineTo(z+w*.26,y+w*.35);ctx.lineTo(z+w*.13,y+w*.65);ctx.fill()
  }
  ctx.fillStyle='#99431c';ctx.textAlign='center';ctx.font='bold 14px system-ui'
- ctx.fillText('25 cm',x+w/2,y-12)
- let [a,b]=pix(4.65,0)
- ctx.fillStyle='#007863';ctx.fillRect(a,b,.65*scale,6)
- ctx.fillText('起跳',a+.325*scale,b+26)
+ ctx.fillText(Math.round(box.size*100)+' cm',x+w/2,y-12)
+ let [a,b]=pix(zone.crouch,0),[c]=pix(zone.release,0),[d]=pix(zone.late,0)
+ ctx.fillStyle='#9cc9bd';ctx.fillRect(a,b,c-a,6);ctx.fillText('下壓',(a+c)/2,b+26)
+ ctx.fillStyle='#007863';ctx.fillRect(c,b,d-c,6);ctx.fillText('放開',(c+d)/2,b+44)
  ctx.restore()
 }
