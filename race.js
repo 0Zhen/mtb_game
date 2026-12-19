@@ -33,7 +33,7 @@ const stamp=n=>n==null?'—':(n/360).toFixed(3)+' s'
 function raceStep(){
  if(r.fail){if(r.crashed)r.step(1/360,{});return}
  if(!lap.n&&!lap.auto&&!held.ArrowUp){
-  if(held.KeyW||held.KeyA||held.KeyS||held.KeyD||held.Space||held.aim||lap.moving){
+  if(held.KeyW||held.KeyA||held.KeyS||held.KeyD||held.Space||lap.moving){
    lap.moving=true;r.step(1/360,held);r.place(0,0);r.loss=r.roll=0
   }
   return
@@ -69,7 +69,7 @@ function hud(){
  $('stops').textContent=r.ax.map((w,i)=>(i?'E 前煞 ':'Q 後煞 ')+(w.braking?Math.round(w.brakeN)+' N':'—')).join('　')
  $('balanceRead').textContent='重心　'+(r.hip<-.02?'後移':r.hip>.02?'前移':'居中')+'　'+(r.bend>.02?'下壓':r.bend<-.02?'伸展':'自然')
  let early=!r.air&&r.x>=zone.crouch&&r.x<zone.release&&!r.crouched,cue=!r.air&&r.crouched&&r.x>=zone.release&&r.x<=zone.late
- $('tip').textContent=!challenge?'原賽道':r.hit?r.hit+'撞到方塊　R 重來':r.clear?'✓ 雙輪通過': '8 m 方塊挑戰　'+Math.round(box.size*100)+' cm。全速踩踏，綠區前按住空白鍵（或往下拖）下壓，進綠區放開蹬起。'
+ $('tip').textContent=!challenge?'原賽道':r.hit?r.hit+'撞到方塊　R 重來':r.clear?'✓ 雙輪通過': '8 m 方塊挑戰　'+Math.round(box.size*100)+' cm。全速踩踏，綠區前按住空白鍵下壓，進綠區放開蹬起。'
  let status=r.hit?r.hit+'撞箱 · R 重來':r.crash?r.crash+' · R 重來':challenge&&cue?'放開！':challenge&&early?'下壓':lap.pb?'個人最佳':r.fail?(r.x>=60?'完賽':'失衡'):lap.auto?'自動踩踏':n?'手動':'按 ↑ 起跑'
  if(challenge&&!r.clear&&!r.hit&&!r.fail){
  let t=cue?'放開　蹬起！':early?'按住空白鍵　下壓':r.air?'越障中':r.x<zone.crouch?'準備下壓　'+(zone.crouch-r.x).toFixed(1)+' m':'方塊　'+max(0,box.x-r.x).toFixed(1)+' m'

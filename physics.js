@@ -55,14 +55,12 @@ class Rig{
  step(dt,keys){
  if(this.fail){if(this.crashed)this.crashStep(dt);return}
  const R=RIDER,mr=riderKg,mb=BIKE.kg,g=9.81
- // Body target. Drag aim wins over keys. Space: hold to crouch, release to extend.
+ // Body target from WASD. Space: hold to crouch, release to extend.
  if(keys.Space){this.crouched=true;this.pop=this.tuck=0}
  else if(this.crouched){this.crouched=false;this.pop=R.pop}
  if(this.pop>0){this.pop=max(0,this.pop-dt);if(!this.pop||this.offset()[1]>R.height[1]-.01){this.pop=0;this.tuck=R.tuck}}
  else if(this.tuck>0){this.tuck=max(0,this.tuck-dt);if(this.tuck<R.tuck-.1&&this.ax.some(w=>w.Fz>0))this.tuck=0}
- // Keys win while held, so the mouse can rest anywhere.
- let kb=keys.KeyA||keys.KeyD||keys.KeyW||keys.KeyS
- let goal=keys.aim&&!kb?[...keys.aim]:[!!keys.KeyD-!!keys.KeyA,!!keys.KeyW-!!keys.KeyS]
+ let goal=[!!keys.KeyD-!!keys.KeyA,!!keys.KeyW-!!keys.KeyS]
  if(keys.Space||this.tuck>0)goal[1]=-1;else if(this.pop>0)goal[1]=1
  goal=[clamp(goal[0],-1,1)*(goal[0]>0?R.reach[1]:-R.reach[0]),clamp(goal[1],-1,1)*(goal[1]>0?R.height[1]:-R.height[0])]
  for(let k=0;k<2;k++){this.aimV[k]=clamp((goal[k]-this.aim[k])/R.move,k&&!this.tuck?-R.sink:-R.speed,R.speed);this.aim[k]+=this.aimV[k]*dt}
