@@ -140,6 +140,10 @@ const BIKE={kg:13,I:1.8,com:[.20,.30]}
 // speed: max target speed, m/s. sink: max lowering speed except while tucking. Space: hold to crouch, release to extend (pop s) then tuck the bike up until a wheel lands (tuck s at most).
 const RIDER={home:[.1512,.7236],reach:[-.28,.24],height:[-.28,.14],hz:3,zeta:.8,push:2,pull:.8,side:1,stop:150000,stopDamp:2500,move:.05,speed:3.5,sink:1.5,pop:.3,tuck:.8,
  inertia:.14,tilt:[.3,.35],tiltHz:4,tiltZeta:.7,torque:2.4,tiltStop:.6}
+// Crash contacts. Frame points in mm (BB, saddle, bar); rider points in m, bike frame: x, y, radius.
+// Stiffness N/m, damping N·s/m, friction coefficients; spin: angular velocity decay 1/s.
+const CRASH={frame:[[0,0],[-125,440],[430,560]],rider:[[.25,1.35,.12],[-.05,.8,.15],[.18,.4,.08],[0,.05,.06],[.43,.58,.05]],
+ bikeK:60000,bikeC:800,roll:.04,scrape:.5,bodyK:25000,bodyC:900,skin:.6,spin:.4}
 class Rig{
  constructor(){
  this.loss=0;this.roll=0;this.x=0;this.v=0;this.vy=0;this.w=0;this.hip=0;this.bend=0;this.crank=0;this.air=0;this.fail=false
@@ -165,14 +169,16 @@ class Rig{
   return [dx*C+dy*S+BIKE.com[0]-RIDER.home[0],-dx*S+dy*C+BIKE.com[1]-RIDER.home[1]]
  }
  step(dt,keys){
- if(this.fail)return
+ if(this.fail){if(this.crashed)this.crashStep(dt);return}
  const R=RIDER,mr=riderKg,mb=BIKE.kg,g=9.81
  // Body target. Drag aim wins over keys. Space: hold to crouch, release to extend.
  if(keys.Space){this.crouched=true;this.pop=this.tuck=0}
  else if(this.crouched){this.crouched=false;this.pop=R.pop}
  if(this.pop>0){this.pop=max(0,this.pop-dt);if(!this.pop||this.offset()[1]>R.height[1]-.01){this.pop=0;this.tuck=R.tuck}}
  else if(this.tuck>0){this.tuck=max(0,this.tuck-dt);if(this.tuck<R.tuck-.1&&this.ax.some(w=>w.Fz>0))this.tuck=0}
- let goal=keys.aim?[...keys.aim]:[!!keys.KeyD-!!keys.KeyA,!!keys.KeyW-!!keys.KeyS]
+ // Keys win while held, so the mouse can rest anywhere.
+ let kb=keys.KeyA||keys.KeyD||keys.KeyW||keys.KeyS
+ let goal=keys.aim&&!kb?[...keys.aim]:[!!keys.KeyD-!!keys.KeyA,!!keys.KeyW-!!keys.KeyS]
  if(keys.Space||this.tuck>0)goal[1]=-1;else if(this.pop>0)goal[1]=1
  goal=[clamp(goal[0],-1,1)*(goal[0]>0?R.reach[1]:-R.reach[0]),clamp(goal[1],-1,1)*(goal[1]>0?R.height[1]:-R.height[0])]
  for(let k=0;k<2;k++){this.aimV[k]=clamp((goal[k]-this.aim[k])/R.move,k&&!this.tuck?-R.sink:-R.speed,R.speed);this.aim[k]+=this.aimV[k]*dt}
@@ -248,8 +254,58 @@ class Rig{
  this.q[0]+=dt*(Fw[0]-drag)/mr;this.q[1]+=dt*(Fw[1]/mr-g)
  this.p[0]+=dt*this.q[0];this.p[1]+=dt*this.q[1]
  if(pedal&&!this.air)this.crank=(this.crank+dt*this.v/.74/tau)%1
- if(this.p[1]<road(this.p[0])+.25)this.crash='騎士落地'
- if(abs(this.t)>1.16&&force>1||this.y<road(this.x)||this.crash||this.x>=60)this.fail=true
+ if(this.p[1]<road(this.p[0])+.25)this.wreck('騎士落地')
+ else if(abs(this.t)>1.16&&force>1)this.wreck(this.t>0?'後翻':'前翻')
+ else if(this.y<road(this.x))this.wreck('車身觸地')
+ if(this.x>=60)this.fail=true
+ }
+ // Crash: timing stops, rider lets go, both bodies keep moving as rigid bodies until they come to rest.
+ wreck(reason){
+  if(this.fail)return
+  this.crash=reason;this.fail=this.crashed=true
+  this.t0=this.t;this.phi0=this.phi;this.p0=[...this.p];this.O0=this.origin()
+  let C=cos(this.t),S=sin(this.t),dX=this.p[0]-this.x,dY=this.p[1]-this.y
+  let f=[dX*C+dY*S+BIKE.com[0],-dX*S+dY*C+BIKE.com[1]]
+  // Rider contact points in the bike frame at the moment of the crash: head, hip, knee, foot, hand. m.
+  this.limbs=CRASH.rider.map(([x,y,rad])=>{let a=x-f[0],b=y-f[1];return [a*C-b*S,a*S+b*C,rad]})
+ }
+ crashStep(dt){
+  const K=CRASH,mb=BIKE.kg,mr=riderKg,g=9.81,Ir=RIDER.inertia*mr,block=typeof challenge!=='undefined'&&challenge
+  // Penalty contact at point pt (world), point velocity vel. Normal from the road slope, regularized friction.
+  const hit=(pt,vel,d,n,k,c,mu,slip)=>{
+   let vn=vel[0]*n[0]+vel[1]*n[1],N=max(0,k*d-c*vn)
+   let tx=n[1],ty=-n[0],vt=vel[0]*tx+vel[1]*ty,Ft=-clamp(vt*slip,-mu*N,mu*N)
+   return [N*n[0]+Ft*tx,N*n[1]+Ft*ty]
+  }
+  const ground=(x,h)=>{let s=(road(x+.02)-road(x-.02))/.04,l=hypot(s,1);return [h,[-s/l,1/l]]}
+  const toBox=(pt,rad)=>{
+   if(!block)return null
+   let qx=clamp(pt[0],box.x,box.x+box.size),qy=clamp(pt[1],0,box.size),d=hypot(pt[0]-qx,pt[1]-qy)
+   return d<rad&&d>1e-6?[rad-d,[(pt[0]-qx)/d,(pt[1]-qy)/d]]:null
+  }
+  // Bike
+  let F=[0,-mb*g],T=0
+  const apply=(pt,f,c,acc)=>{acc.F[0]+=f[0];acc.F[1]+=f[1];acc.T+=(pt[0]-c[0])*f[1]-(pt[1]-c[1])*f[0]}
+  let bike={F,T:0}
+  for(let [p,rad,wheel] of [[solve(this.ax[0].u).a,.37,1],[fork(this.ax[1].u),.37,1],...K.frame.map(p=>[p,.03,0])]){
+   let pt=this.world(p),r=[pt[0]-this.x,pt[1]-this.y],vel=[this.v-this.w*r[1],this.vy+this.w*r[0]]
+   let gd=wheel?ground(pt[0],tire(pt[0])-pt[1]):ground(pt[0],road(pt[0])+rad-pt[1])
+   if(gd[0]>0)apply(pt,hit(pt,vel,gd[0],gd[1],K.bikeK,K.bikeC,wheel?K.roll:K.scrape,800),[this.x,this.y],bike)
+   let bx=toBox(pt,rad);if(bx)apply(pt,hit(pt,vel,bx[0],bx[1],K.bikeK,K.bikeC,.3,800),[this.x,this.y],bike)
+  }
+  // Rider
+  let rider={F:[0,-mr*g],T:0},dphi=this.phi-this.phi0,C=cos(dphi),S=sin(dphi)
+  for(let [a,b,rad] of this.limbs){
+   let r=[a*C-b*S,a*S+b*C],pt=[this.p[0]+r[0],this.p[1]+r[1]],vel=[this.q[0]-this.pw*r[1],this.q[1]+this.pw*r[0]]
+   let gd=ground(pt[0],road(pt[0])+rad-pt[1])
+   if(gd[0]>0)apply(pt,hit(pt,vel,gd[0],gd[1],K.bodyK,K.bodyC,K.skin,1500),this.p,rider)
+   let bx=toBox(pt,rad);if(bx)apply(pt,hit(pt,vel,bx[0],bx[1],K.bodyK,K.bodyC,K.skin,1500),this.p,rider)
+  }
+  this.v+=dt*bike.F[0]/mb;this.vy+=dt*bike.F[1]/mb;this.w=(this.w+dt*bike.T/BIKE.I)*(1-dt*K.spin)
+  this.x+=dt*this.v;this.y+=dt*this.vy;this.t+=dt*this.w
+  this.q[0]+=dt*rider.F[0]/mr;this.q[1]+=dt*rider.F[1]/mr;this.pw=(this.pw+dt*rider.T/Ir)*(1-dt*K.spin)
+  this.p[0]+=dt*this.q[0];this.p[1]+=dt*this.q[1];this.phi+=dt*this.pw
+  this.air=0
  }
 }
 // Combined COM in the frame, m.
@@ -526,7 +582,7 @@ function checkBlock(q){
  let [x,y]=q.world(i?fork(q.ax[i].u):solve(q.ax[i].u).a)
  if(x<=edge+.37)passed=false
  if(hypot(x-clamp(x,box.x,edge),y-clamp(y,0,box.size))<=.37){
- q.hit=i?'前輪':'後輪';q.fail=true;q.v=0;return
+ q.hit=i?'前輪':'後輪';q.wreck(q.hit+'撞到方塊');return
  }
  }
  if(passed)q.clear=true
@@ -582,7 +638,7 @@ function prepare(){
 }
 const stamp=n=>n==null?'—':(n/360).toFixed(3)+' s'
 function raceStep(){
- if(r.fail)return
+ if(r.fail){if(r.crashed)r.step(1/360,{});return}
  if(!lap.n&&!lap.auto&&!held.ArrowUp){
   if(held.KeyW||held.KeyA||held.KeyS||held.KeyD||held.Space||held.aim||lap.moving){
    lap.moving=true;r.step(1/360,held);r.place(0,0);r.loss=r.roll=0
@@ -621,7 +677,7 @@ function hud(){
  $('balanceRead').textContent='重心　'+(r.hip<-.02?'後移':r.hip>.02?'前移':'居中')+'　'+(r.bend>.02?'下壓':r.bend<-.02?'伸展':'自然')
  let early=!r.air&&r.x>=zone.crouch&&r.x<zone.release&&!r.crouched,cue=!r.air&&r.crouched&&r.x>=zone.release&&r.x<=zone.late
  $('tip').textContent=!challenge?'原賽道':r.hit?r.hit+'撞到方塊　R 重來':r.clear?'✓ 雙輪通過': '8 m 方塊挑戰　'+Math.round(box.size*100)+' cm。全速踩踏，綠區前按住空白鍵（或往下拖）下壓，進綠區放開蹬起。'
- let status=r.hit?r.hit+'撞箱 · R 重來':challenge&&cue?'放開！':challenge&&early?'下壓':r.crash?r.crash:lap.pb?'個人最佳':r.fail?(r.x>=60?'完賽':'失衡'):lap.auto?'自動踩踏':n?'手動':'按 ↑ 起跑'
+ let status=r.hit?r.hit+'撞箱 · R 重來':r.crash?r.crash+' · R 重來':challenge&&cue?'放開！':challenge&&early?'下壓':lap.pb?'個人最佳':r.fail?(r.x>=60?'完賽':'失衡'):lap.auto?'自動踩踏':n?'手動':'按 ↑ 起跑'
  if(challenge&&!r.clear&&!r.hit&&!r.fail){
  let t=cue?'放開　蹬起！':early?'按住空白鍵　下壓':r.air?'越障中':r.x<zone.crouch?'準備下壓　'+(zone.crouch-r.x).toFixed(1)+' m':'方塊　'+max(0,box.x-r.x).toFixed(1)+' m'
  pen.save();pen.font='bold 15px system-ui';pen.fillStyle=cue?'#c04b10':early?'#2f7a6d':'#103d42';pen.fillRect(W/2-81,H*.245,162,32);pen.fillStyle='white';pen.textAlign='center';pen.fillText(t,W/2,H*.245+21);pen.restore()
@@ -661,7 +717,7 @@ function switchMode(b){
  if(dropMode&&loadMode==='empty'){loadMode='fixed';$('load').value='fixed';updateLoad()}dropMode=false;$('auto').hidden=false;dropUI();$('reset').textContent='重設'
  labMode=b;prepare();zoom=false;$('zoom').textContent='放大連桿';$('zoom').hidden=!b;r=new Rig();graph();neutral();paused=false;setAuto(false)
  $('stroke').hidden=!b;$('lab').classList.toggle('on',b);$('run').classList.toggle('on',!b)
- $('keys').textContent=b?'拖動右側行程滑桿，或播放循環壓縮':'↑ 踩　↓ 雙煞　Q 後煞 E 前煞　拖曳或 WASD 移重心　空白鍵按住下壓、放開起跳'
+ $('keys').textContent=b?'拖動右側行程滑桿，或播放循環壓縮':'↑ 踩　↓ 雙煞　Q 後煞 E 前煞　滑鼠位置或 WASD 移重心　空白鍵按住下壓、放開起跳'
  if(!b)document.querySelector('aside').classList.remove('open')
 }
 $('run').onclick=()=>switchMode(false);$('lab').onclick=()=>switchMode(true)
@@ -682,26 +738,53 @@ function press(k){
 onkeydown=e=>{if($("custom").open)return;if(e.target.tagName==='INPUT'&&e.code.startsWith('Arrow'))return;if(e.code==='Space'||e.code.startsWith('Arrow'))e.preventDefault();if(!e.repeat)press(e.code)}
 onkeyup=e=>held[e.code]=false;onblur=()=>held={}
 document.querySelectorAll('[data-k]').forEach(a=>{a.onpointerdown=e=>{a.setPointerCapture(e.pointerId);press(a.dataset.k)};a.onlostpointercapture=()=>held[a.dataset.k]=false})
-// Drag on the scene to place the rider target: right = forward, up = extend. Release returns to neutral.
-const pad={radius:80,start:null},scene=$('ground').parentElement
+// Rider target. Mouse: no button needed, the cursor sets the hip target around the rider's neutral point.
+// Touch: drag from where the finger lands. Right = forward, up = extend. Leaving or lifting returns to neutral.
+const pad={radius:100,start:null,mouse:null,center:null},scene=$('ground').parentElement
 scene.style.touchAction='none'
+const racing=()=>!labMode&&!dropMode
 scene.addEventListener('pointerdown',e=>{
- if(labMode||dropMode||e.target.closest('button,header,footer,#control'))return
+ if(e.pointerType==='mouse'||!racing()||e.target.closest('button,header,footer,#control'))return
  scene.setPointerCapture(e.pointerId);pad.start=[e.clientX,e.clientY];held.aim=[0,0]
 })
 scene.addEventListener('pointermove',e=>{
+ if(e.pointerType==='mouse'){pad.mouse=[e.clientX,e.clientY];return}
  if(!pad.start)return
  held.aim=[clamp((e.clientX-pad.start[0])/pad.radius,-1,1),clamp((pad.start[1]-e.clientY)/pad.radius,-1,1)]
 })
-for(let n of ['pointerup','pointercancel','lostpointercapture'])scene.addEventListener(n,()=>{pad.start=null;delete held.aim})
+scene.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse'){pad.mouse=null;delete held.aim}})
+for(let n of ['pointerup','pointercancel','lostpointercapture'])scene.addEventListener(n,e=>{if(e.pointerType!=='mouse'){pad.start=null;delete held.aim}})
+// Called every frame: the bike moves under a still cursor, so the target is recomputed from the neutral point.
+function mouseAim(){
+ pad.center=null
+ if(!pad.mouse||!racing()||r.fail)return
+ let box=scene.getBoundingClientRect(),[hx,hy]=pix(...r.world(RIDER.home.map(v=>v*1000)))
+ let dx=pad.mouse[0]-box.left-hx,dy=hy-(pad.mouse[1]-box.top),C=cos(r.t),S=sin(r.t)
+ pad.center=[hx,hy]
+ held.aim=[clamp((dx*C+dy*S)/pad.radius,-1,1),clamp((-dx*S+dy*C)/pad.radius,-1,1)]
+}
 function drawPad(){
- if(!pad.start||labMode||dropMode)return
- let box=scene.getBoundingClientRect(),x=pad.start[0]-box.left,y=pad.start[1]-box.top,R=pad.radius,o=r.offset()
+ if(!racing()||!held.aim||r.fail)return
+ let box=scene.getBoundingClientRect(),[x,y]=pad.center||[pad.start[0]-box.left,pad.start[1]-box.top],R=pad.radius,o=r.offset()
  let now=[o[0]/(o[0]>0?RIDER.reach[1]:-RIDER.reach[0]),o[1]/(o[1]>0?RIDER.height[1]:-RIDER.height[0])]
- pen.save();pen.strokeStyle='#10665899';pen.lineWidth=2;pen.strokeRect(x-R,y-R,2*R,2*R)
- pen.beginPath();pen.moveTo(x-R,y);pen.lineTo(x+R,y);pen.moveTo(x,y-R);pen.lineTo(x,y+R);pen.strokeStyle='#10665844';pen.stroke()
+ pen.save();pen.strokeStyle='#10665866';pen.lineWidth=1.5;pen.strokeRect(x-R,y-R,2*R,2*R)
+ pen.beginPath();pen.moveTo(x-R,y);pen.lineTo(x+R,y);pen.moveTo(x,y-R);pen.lineTo(x,y+R);pen.strokeStyle='#10665833';pen.stroke()
  pen.beginPath();pen.arc(x+now[0]*R,y-now[1]*R,9,0,tau);pen.strokeStyle='#ed8c23';pen.lineWidth=3;pen.stroke()
  pen.restore();dot([x+held.aim[0]*R,y-held.aim[1]*R],'#106d63',7)
+}
+// After a crash the rider meshes follow the rider body: crash pose in world, moved by the rider's
+// displacement and rotation since the crash, then expressed back in the current bike frame.
+const spinZ=new T.Quaternion(),zAxis=V(0,0,1)
+function detachRider(){
+ let [ox,oy]=r.origin(),[px,py]=r.O0,c0=cos(r.t0),s0=sin(r.t0),d=r.phi-r.phi0,cd=cos(d),sd=sin(d),c=cos(r.t),s=sin(r.t)
+ spinZ.setFromAxisAngle(zAxis,d+r.t0-r.t)
+ for(let i=1;i<actors.length;i++){
+  if(parseInt(meta[i-1][0])<20)continue
+  let o=actors[i],m=o.position
+  let wx=px+m.x*c0-m.y*s0-r.p0[0],wy=py+m.x*s0+m.y*c0-r.p0[1]
+  let ax=r.p[0]+wx*cd-wy*sd-ox,ay=r.p[1]+wx*sd+wy*cd-oy
+  m.x=ax*c+ay*s;m.y=-ax*s+ay*c;o.quaternion.premultiply(spinZ)
+ }
 }
 function pix(x,y){return [W/2+(x-cx)*scale,H/2-(y-cy)*scale]}
 function line(c,p,color,w=1){c.beginPath();p.forEach(v=>c.lineTo(...v));c.strokeStyle=color;c.lineWidth=w;c.stroke()}
@@ -710,7 +793,7 @@ function render(){
  const {P,L,F}=active
  const a=labMode?u:r.ax[0].u,b=labMode?v:r.ax[1].u,g=solve(a),fa=fork(b)
  scale=zoom?min(W/.85,H/.72):labMode?min(W/max(2.38,dims().base/1000+1.1),H/max(1.95,active.stack/500)):min(W/5.05,H/3.4)
- cx=zoom?.035:labMode?(dims().front+active.A[0])/2000:r.x+(!dropMode&&challenge&&r.x<12?.58+.62*clamp((12-r.x)/3):.58);cy=zoom?.235:labMode?.16:road(r.x)+.97+max(0,r.y-road(r.x)-1)*.5
+ cx=zoom?.035:labMode?(dims().front+active.A[0])/2000:(r.crashed?(r.x+r.p[0])/2:r.x)+(!dropMode&&challenge&&r.x<12?.58+.62*clamp((12-r.x)/3):.58);cy=zoom?.235:labMode?.16:road(r.x)+.97+max(0,r.y-road(r.x)-1)*.5
  if(dropMode){scale=min(W/3.3,H/(3.25+current.h));cx=0;cy=.90+current.h*.5}
  cam.left=cx-W/2/scale;cam.right=cx+W/2/scale;cam.top=cy+H/2/scale;cam.bottom=cy-H/2/scale;cam.updateProjectionMatrix()
  let crank=r.crank
@@ -737,6 +820,7 @@ function render(){
   body.shift=clamp(r.hip,-1.5,1.5);body.bend=body.crouch=clamp(r.bend,-.8,1.8);body.theta=r.t;poseBody()
   if(dropMode&&!current.ready)cycle.position.copy(V(r.x,r.y,0).sub(V(.15844,current.H+.041,0).applyQuaternion(cycle.quaternion)))
   else{let o=r.origin();cycle.position.set(o[0],o[1],0)}
+  if(r.crashed&&!dropMode)detachRider()
  }
  ctx.clearRect(0,0,W,H);pen.clearRect(0,0,W,H)
  let grid=labMode?.1:.5
@@ -778,7 +862,7 @@ let prev=0
 function tick(now){
  const dt=min(.08,(now-prev)/1000);prev=now
  if(labMode&&auto){time+=dt;let k=.5-.5*cos(time*1.45);u=k*rearMax;v=k*active.forkMax;for(let [a,z] of [[rear,u],[front,v]]){a.value=z;a.previousSibling.textContent=z.toFixed(1)+' mm'}}
- if(dropMode){playDrop(dt)}else if(!labMode&&!paused&&!$('custom').open){rem+=dt;while(rem>=1/360){raceStep();rem-=1/360}}
+ if(dropMode){playDrop(dt)}else if(!labMode&&!paused&&!$('custom').open){mouseAim();rem+=dt;while(rem>=1/360){raceStep();rem-=1/360}}
  render();if(!labMode&&!dropMode)hud();if(dropMode)dropStatus();requestAnimationFrame(tick)
 }
 switchMode(true);requestAnimationFrame(tick)

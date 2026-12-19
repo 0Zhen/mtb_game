@@ -8,7 +8,7 @@ function checkBlock(q){
  let [x,y]=q.world(i?fork(q.ax[i].u):solve(q.ax[i].u).a)
  if(x<=edge+.37)passed=false
  if(hypot(x-clamp(x,box.x,edge),y-clamp(y,0,box.size))<=.37){
- q.hit=i?'前輪':'後輪';q.fail=true;q.v=0;return
+ q.hit=i?'前輪':'後輪';q.wreck(q.hit+'撞到方塊');return
  }
  }
  if(passed)q.clear=true

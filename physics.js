@@ -24,6 +24,10 @@ const BIKE={kg:13,I:1.8,com:[.20,.30]}
 // speed: max target speed, m/s. sink: max lowering speed except while tucking. Space: hold to crouch, release to extend (pop s) then tuck the bike up until a wheel lands (tuck s at most).
 const RIDER={home:[.1512,.7236],reach:[-.28,.24],height:[-.28,.14],hz:3,zeta:.8,push:2,pull:.8,side:1,stop:150000,stopDamp:2500,move:.05,speed:3.5,sink:1.5,pop:.3,tuck:.8,
  inertia:.14,tilt:[.3,.35],tiltHz:4,tiltZeta:.7,torque:2.4,tiltStop:.6}
+// Crash contacts. Frame points in mm (BB, saddle, bar); rider points in m, bike frame: x, y, radius.
+// Stiffness N/m, damping N·s/m, friction coefficients; spin: angular velocity decay 1/s.
+const CRASH={frame:[[0,0],[-125,440],[430,560]],rider:[[.25,1.35,.12],[-.05,.8,.15],[.18,.4,.08],[0,.05,.06],[.43,.58,.05]],
+ bikeK:60000,bikeC:800,roll:.04,scrape:.5,bodyK:25000,bodyC:900,skin:.6,spin:.4}
 class Rig{
  constructor(){
  this.loss=0;this.roll=0;this.x=0;this.v=0;this.vy=0;this.w=0;this.hip=0;this.bend=0;this.crank=0;this.air=0;this.fail=false
@@ -49,14 +53,16 @@ class Rig{
   return [dx*C+dy*S+BIKE.com[0]-RIDER.home[0],-dx*S+dy*C+BIKE.com[1]-RIDER.home[1]]
  }
  step(dt,keys){
- if(this.fail)return
+ if(this.fail){if(this.crashed)this.crashStep(dt);return}
  const R=RIDER,mr=riderKg,mb=BIKE.kg,g=9.81
  // Body target. Drag aim wins over keys. Space: hold to crouch, release to extend.
  if(keys.Space){this.crouched=true;this.pop=this.tuck=0}
  else if(this.crouched){this.crouched=false;this.pop=R.pop}
  if(this.pop>0){this.pop=max(0,this.pop-dt);if(!this.pop||this.offset()[1]>R.height[1]-.01){this.pop=0;this.tuck=R.tuck}}
  else if(this.tuck>0){this.tuck=max(0,this.tuck-dt);if(this.tuck<R.tuck-.1&&this.ax.some(w=>w.Fz>0))this.tuck=0}
- let goal=keys.aim?[...keys.aim]:[!!keys.KeyD-!!keys.KeyA,!!keys.KeyW-!!keys.KeyS]
+ // Keys win while held, so the mouse can rest anywhere.
+ let kb=keys.KeyA||keys.KeyD||keys.KeyW||keys.KeyS
+ let goal=keys.aim&&!kb?[...keys.aim]:[!!keys.KeyD-!!keys.KeyA,!!keys.KeyW-!!keys.KeyS]
  if(keys.Space||this.tuck>0)goal[1]=-1;else if(this.pop>0)goal[1]=1
  goal=[clamp(goal[0],-1,1)*(goal[0]>0?R.reach[1]:-R.reach[0]),clamp(goal[1],-1,1)*(goal[1]>0?R.height[1]:-R.height[0])]
  for(let k=0;k<2;k++){this.aimV[k]=clamp((goal[k]-this.aim[k])/R.move,k&&!this.tuck?-R.sink:-R.speed,R.speed);this.aim[k]+=this.aimV[k]*dt}
@@ -132,8 +138,58 @@ class Rig{
  this.q[0]+=dt*(Fw[0]-drag)/mr;this.q[1]+=dt*(Fw[1]/mr-g)
  this.p[0]+=dt*this.q[0];this.p[1]+=dt*this.q[1]
  if(pedal&&!this.air)this.crank=(this.crank+dt*this.v/.74/tau)%1
- if(this.p[1]<road(this.p[0])+.25)this.crash='騎士落地'
- if(abs(this.t)>1.16&&force>1||this.y<road(this.x)||this.crash||this.x>=60)this.fail=true
+ if(this.p[1]<road(this.p[0])+.25)this.wreck('騎士落地')
+ else if(abs(this.t)>1.16&&force>1)this.wreck(this.t>0?'後翻':'前翻')
+ else if(this.y<road(this.x))this.wreck('車身觸地')
+ if(this.x>=60)this.fail=true
+ }
+ // Crash: timing stops, rider lets go, both bodies keep moving as rigid bodies until they come to rest.
+ wreck(reason){
+  if(this.fail)return
+  this.crash=reason;this.fail=this.crashed=true
+  this.t0=this.t;this.phi0=this.phi;this.p0=[...this.p];this.O0=this.origin()
+  let C=cos(this.t),S=sin(this.t),dX=this.p[0]-this.x,dY=this.p[1]-this.y
+  let f=[dX*C+dY*S+BIKE.com[0],-dX*S+dY*C+BIKE.com[1]]
+  // Rider contact points in the bike frame at the moment of the crash: head, hip, knee, foot, hand. m.
+  this.limbs=CRASH.rider.map(([x,y,rad])=>{let a=x-f[0],b=y-f[1];return [a*C-b*S,a*S+b*C,rad]})
+ }
+ crashStep(dt){
+  const K=CRASH,mb=BIKE.kg,mr=riderKg,g=9.81,Ir=RIDER.inertia*mr,block=typeof challenge!=='undefined'&&challenge
+  // Penalty contact at point pt (world), point velocity vel. Normal from the road slope, regularized friction.
+  const hit=(pt,vel,d,n,k,c,mu,slip)=>{
+   let vn=vel[0]*n[0]+vel[1]*n[1],N=max(0,k*d-c*vn)
+   let tx=n[1],ty=-n[0],vt=vel[0]*tx+vel[1]*ty,Ft=-clamp(vt*slip,-mu*N,mu*N)
+   return [N*n[0]+Ft*tx,N*n[1]+Ft*ty]
+  }
+  const ground=(x,h)=>{let s=(road(x+.02)-road(x-.02))/.04,l=hypot(s,1);return [h,[-s/l,1/l]]}
+  const toBox=(pt,rad)=>{
+   if(!block)return null
+   let qx=clamp(pt[0],box.x,box.x+box.size),qy=clamp(pt[1],0,box.size),d=hypot(pt[0]-qx,pt[1]-qy)
+   return d<rad&&d>1e-6?[rad-d,[(pt[0]-qx)/d,(pt[1]-qy)/d]]:null
+  }
+  // Bike
+  let F=[0,-mb*g],T=0
+  const apply=(pt,f,c,acc)=>{acc.F[0]+=f[0];acc.F[1]+=f[1];acc.T+=(pt[0]-c[0])*f[1]-(pt[1]-c[1])*f[0]}
+  let bike={F,T:0}
+  for(let [p,rad,wheel] of [[solve(this.ax[0].u).a,.37,1],[fork(this.ax[1].u),.37,1],...K.frame.map(p=>[p,.03,0])]){
+   let pt=this.world(p),r=[pt[0]-this.x,pt[1]-this.y],vel=[this.v-this.w*r[1],this.vy+this.w*r[0]]
+   let gd=wheel?ground(pt[0],tire(pt[0])-pt[1]):ground(pt[0],road(pt[0])+rad-pt[1])
+   if(gd[0]>0)apply(pt,hit(pt,vel,gd[0],gd[1],K.bikeK,K.bikeC,wheel?K.roll:K.scrape,800),[this.x,this.y],bike)
+   let bx=toBox(pt,rad);if(bx)apply(pt,hit(pt,vel,bx[0],bx[1],K.bikeK,K.bikeC,.3,800),[this.x,this.y],bike)
+  }
+  // Rider
+  let rider={F:[0,-mr*g],T:0},dphi=this.phi-this.phi0,C=cos(dphi),S=sin(dphi)
+  for(let [a,b,rad] of this.limbs){
+   let r=[a*C-b*S,a*S+b*C],pt=[this.p[0]+r[0],this.p[1]+r[1]],vel=[this.q[0]-this.pw*r[1],this.q[1]+this.pw*r[0]]
+   let gd=ground(pt[0],road(pt[0])+rad-pt[1])
+   if(gd[0]>0)apply(pt,hit(pt,vel,gd[0],gd[1],K.bodyK,K.bodyC,K.skin,1500),this.p,rider)
+   let bx=toBox(pt,rad);if(bx)apply(pt,hit(pt,vel,bx[0],bx[1],K.bodyK,K.bodyC,K.skin,1500),this.p,rider)
+  }
+  this.v+=dt*bike.F[0]/mb;this.vy+=dt*bike.F[1]/mb;this.w=(this.w+dt*bike.T/BIKE.I)*(1-dt*K.spin)
+  this.x+=dt*this.v;this.y+=dt*this.vy;this.t+=dt*this.w
+  this.q[0]+=dt*rider.F[0]/mr;this.q[1]+=dt*rider.F[1]/mr;this.pw=(this.pw+dt*rider.T/Ir)*(1-dt*K.spin)
+  this.p[0]+=dt*this.q[0];this.p[1]+=dt*this.q[1];this.phi+=dt*this.pw
+  this.air=0
  }
 }
 // Combined COM in the frame, m.
