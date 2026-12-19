@@ -128,7 +128,7 @@ function render(){
   }
  }
  $('stats').innerHTML=[['可用後輪行程',rearMax,'mm'],['後輪上移',a,'mm'],['後避震壓縮',g.s,'mm'],['避震器眼距',190-g.s,'mm'],['瞬時槓桿比',1/ratio(a),': 1'],['搖臂轉角',g.beta*180/PI,'°'],['後軸位移 X',g.dx,'mm'],['前叉行程',b,'mm'],['軸距投影',fa[0]-g.a[0],'mm']].map(([k,v,s])=>'<div>'+k+'<b>'+v.toFixed(2)+' '+s+'</b></div>').join('')
- $('msg').textContent=labMode?(zoom?'虛線為全伸展位置':'撓曲後上叉等效模型'):r.fail?(r.x>=60?'完成 60 m　按 R 重來':'失衡　按 R 重來'):(r.v*3.6).toFixed(1)+' km/h　'+r.x.toFixed(1)+' / 60 m　'+(r.air>.05?'騰空':'')
+ $('msg').textContent=labMode?(zoom?'虛線為全伸展位置':'撓曲後上叉等效模型'):r.fail?'摔車　按 R 重來':(r.v*3.6).toFixed(1)+' km/h　'+r.x.toFixed(1)+' m　'+(r.air>.05?'騰空':'')
  $('read').textContent=(fallback?'鋼管 · '+fallback:customRear?'Epic · 自訂連桿':'Epic 原型')+'　前叉 '+b.toFixed(0)+'　後輪 '+a.toFixed(0)+'　後避震 '+g.s.toFixed(1)+' mm'
 }
 let prev=0

@@ -1,7 +1,9 @@
 const {sin,cos,abs,sqrt,min,max,exp,floor,atan2,PI}=Math,tau=PI*2,clamp=(x,a=0,b=1)=>max(a,min(b,x)),mix=(a,b,t)=>a+(b-a)*t
+// Open course: terrain repeats every 60 m. The start flat and the block exist only in the first 60 m.
 function road(x){
- const block=typeof challenge!=="undefined"&&challenge
+ const block=typeof challenge!=="undefined"&&challenge&&x<60
  if(block&&x<7.6)return 0
+ if(x>=60)x%=60
  let h=0
  for(let [at,height,width] of [[4,.062,.17],[5,.09,.24],[6,.065,.22],[11,.16,.85],[12.7,.14,.67],[14.4,.17,.85],[34,.095,.5],[35,.11,.52],[36,.1,.5]])if(abs(x-at)<4*width)h+=height*exp(-(((x-at)/width)**2))
  let d=x-24
@@ -95,13 +97,15 @@ class Rig{
  let Fz=min(15000,kt*excess+max(0,excess-.032)*240000)
  this.loss+=damping*ds*ds*dt
  let rolling=Fz*(.011+.013/pressure**1.5+.009*abs(slope)*pressure)
- this.roll+=rolling*this.v*dt
- forward-=rolling
+ // Rolling resistance and brakes oppose the motion either way, so the bike can roll backward.
+ this.roll+=rolling*abs(this.v)*dt
+ forward-=rolling*clamp(this.v/.05,-1,1)
  let mu=.89*clamp(1-1.7*max(0,.88-psi[i]/(i?21:24))**2,.28,1)
  w.lever=brakes[i]?min(1,(w.lever||0)+dt/.18):0
- let Fx=clamp(brakes[i]?-(i?370:210)*w.lever:pedal&&!i?min(290,1150/max(1,this.v)):0,-mu*Fz,mu*Fz)
- if(brake)Fx=max(Fx,-this.v*(mb+mr)/dt*(brakes[0]&&brakes[1]?(i?370:210)/580:1))
- w.braking=!!brakes[i];w.brakeN=max(0,-Fx)
+ // Force that stops the bike within this step. Bike mass only: the rider is carried by the limbs.
+ let hold=(i?370:210)*w.lever,stop=-this.v*mb/dt*(brakes[0]&&brakes[1]?(i?370:210)/580:1)
+ let Fx=clamp(brakes[i]?clamp(stop,-hold,hold):pedal&&!i?min(290,1150/max(1,this.v)):0,-mu*Fz,mu*Fz)
+ w.braking=!!brakes[i];w.brakeN=brakes[i]?abs(Fx):0
  force+=Fz;forward+=Fx-Fz*slope
  torque+=w.rx*Fz-(w.ry-.37)*Fx+w.ry*slope*Fz
  Object.assign(w,{u,s,Fz,excess,raw,j})
@@ -133,14 +137,13 @@ class Rig{
  if(force>0)torque-=this.w*(BIKE.I+Ir)*min(48,force/500+max(0,force-2500)/300)
  this.w+=torque*dt/(BIKE.I+Ir);this.t+=this.w*dt;this.phi=this.t;this.pw=this.w
  this.vy+=dt*((force-Fw[1])/mb-g);this.y+=dt*this.vy
- this.v=clamp(this.v+dt*(forward-Fw[0])/mb,0,14);this.x+=dt*this.v
+ this.v=clamp(this.v+dt*(forward-Fw[0])/mb,-15,25);this.x+=dt*this.v
  this.q[0]+=dt*(Fw[0]-drag)/mr;this.q[1]+=dt*(Fw[1]/mr-g)
  this.p[0]+=dt*this.q[0];this.p[1]+=dt*this.q[1]
  if(pedal&&!this.air)this.crank=(this.crank+dt*this.v/.74/tau)%1
  if(this.p[1]<road(this.p[0])+.25)this.wreck('騎士落地')
  else if(abs(this.t)>1.16&&force>1)this.wreck(this.t>0?'後翻':'前翻')
  else if(this.y<road(this.x))this.wreck('車身觸地')
- if(this.x>=60)this.fail=true
  }
  // Crash: timing stops, rider lets go, both bodies keep moving as rigid bodies until they come to rest.
  wreck(reason){
