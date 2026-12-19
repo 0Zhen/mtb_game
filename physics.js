@@ -21,8 +21,8 @@ const BIKE={kg:13,I:1.8,com:[.20,.30]}
 // reach/height: limb range from home (back, forward) and (down, up). Stops are stiff beyond it.
 // Rider body pitch: inertia kg·m² per kg. Hands and feet apply a torque between rider and bike toward a relative
 // angle: lean back → bike nose up to tilt[1] rad, lean forward → nose down to tilt[0]. torque: limit N·m per kg.
-// speed: max target speed, m/s. sink: max lowering speed except while tucking. Space: hold to crouch, release to extend (pop s) then tuck the bike up until a wheel lands (tuck s at most).
-const RIDER={home:[.1512,.7236],reach:[-.28,.24],height:[-.28,.14],hz:3,zeta:.8,push:2,pull:.8,side:1,stop:150000,stopDamp:2500,move:.05,speed:3.5,sink:1.5,pop:.3,tuck:.8,
+// speed: max target speed, m/s. sink: max lowering speed unless the rider body rises faster than rise m/s. Space: hold to crouch, release to extend (pop s) then tuck the bike up until a wheel lands (tuck s at most).
+const RIDER={home:[.1512,.7236],reach:[-.28,.24],height:[-.28,.14],hz:3,zeta:.8,push:2,pull:.8,side:1,stop:150000,stopDamp:2500,move:.05,speed:3.5,sink:1.5,rise:.5,pop:.3,tuck:.8,
  inertia:.14,tilt:[.3,.35],tiltHz:4,tiltZeta:.7,torque:2.4,tiltStop:.6}
 // Crash contacts. Frame points in mm (BB, saddle, bar); rider points in m, bike frame: x, y, radius.
 // Stiffness N/m, damping N·s/m, friction coefficients; spin: angular velocity decay 1/s.
@@ -63,7 +63,9 @@ class Rig{
  let goal=[!!keys.KeyD-!!keys.KeyA,!!keys.KeyW-!!keys.KeyS]
  if(keys.Space||this.tuck>0)goal[1]=-1;else if(this.pop>0)goal[1]=1
  goal=[clamp(goal[0],-1,1)*(goal[0]>0?R.reach[1]:-R.reach[0]),clamp(goal[1],-1,1)*(goal[1]>0?R.height[1]:-R.height[0])]
- for(let k=0;k<2;k++){this.aimV[k]=clamp((goal[k]-this.aim[k])/R.move,k&&!this.tuck?-R.sink:-R.speed,R.speed);this.aim[k]+=this.aimV[k]*dt}
+ // Lowering is slow from a stand, fast while the rider is rising: that is pulling the bike up (tuck).
+ let rising=this.q[1]>R.rise||this.tuck>0
+ for(let k=0;k<2;k++){this.aimV[k]=clamp((goal[k]-this.aim[k])/R.move,k&&!rising?-R.sink:-R.speed,R.speed);this.aim[k]+=this.aimV[k]*dt}
  let brakes=[keys.KeyQ||keys.ArrowDown,keys.KeyE||keys.ArrowDown],brake=brakes.some(Boolean),pedal=keys.ArrowUp&&!brake
  const {dx:cs,dy:sn}=dims()
  let force=0,torque=0,forward=0,C=cos(this.t),S=sin(this.t)
