@@ -4,6 +4,6 @@
   "description": "Epic 8 EVO 2.5D 懸吊模擬遊戲",
   "scripts": {
     "build": "python3 make.py",
-    "test": "node verify.cjs && node sag-test.cjs && node brake.cjs && node block.cjs && node crash.cjs && node race-test.cjs && node travel.cjs && node free-test.cjs && node bench.cjs && node mass-test.cjs"
+    "test": "node verify.cjs && node sag-test.cjs && node brake.cjs && node block.cjs && node crash.cjs && node manual.cjs && node race-test.cjs && node travel.cjs && node free-test.cjs && node bench.cjs && node mass-test.cjs"
   }
 }

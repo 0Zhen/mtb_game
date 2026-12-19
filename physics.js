@@ -24,11 +24,10 @@ const factor=ratio(34),spring=[466/(solve(34).s*.001*factor),397*sn/.027]
 const BIKE={kg:13,I:1.8,com:[.20,.30]}
 // Limbs: PD actuator toward a target offset from home, with force limits in body weights.
 // reach/height: limb range from home (back, forward) and (down, up). Stops are stiff beyond it.
-// Rider body pitch: inertia kg·m² per kg. Hands and feet apply a torque between rider and bike toward a relative
-// angle: lean back → bike nose up to tilt[1] rad, lean forward → nose down to tilt[0]. torque: limit N·m per kg.
+// Rider body pitch: inertia kg·m² per kg. Hands and feet fix the body angle to the bike, so the rider's
+// inertia adds to the bike's pitch. reach back 45 cm: arms straight, hips over the rear wheel (manual stance).
 // speed: max target speed, m/s. sink: max lowering speed unless the rider body rises faster than rise m/s. Space: hold to crouch, release to extend (pop s) then tuck the bike up until a wheel lands (tuck s at most).
-const RIDER={home:[.1512,.7236],reach:[-.28,.24],height:[-.28,.14],hz:3,zeta:.8,push:2,pull:.8,side:1,stop:150000,stopDamp:2500,move:.05,speed:3.5,sink:1.5,rise:.5,pop:.3,tuck:.8,
- inertia:.14,tilt:[.3,.35],tiltHz:4,tiltZeta:.7,torque:2.4,tiltStop:.6}
+const RIDER={home:[.1512,.7236],reach:[-.45,.24],height:[-.28,.14],hz:3,zeta:.8,push:2,pull:.8,side:1,stop:150000,stopDamp:2500,move:.05,speed:3.5,sink:1.5,rise:.5,pop:.3,tuck:.8,inertia:.14}
 // Crash contacts. Frame points in mm (BB, saddle, bar); rider points in m, bike frame: x, y, radius.
 // Stiffness N/m, damping N·s/m, friction coefficients; spin: angular velocity decay 1/s.
 const CRASH={frame:[[0,0],[-125,440],[430,560]],rider:[[.25,1.35,.12],[-.05,.8,.15],[.18,.4,.08],[0,.05,.06],[.43,.58,.05]],
@@ -124,20 +123,15 @@ class Rig{
  let Fw=[F[0]*C-F[1]*S,F[0]*S+F[1]*C]
  // Reaction on the bike acts along a line through the rider point mass.
  torque-=dX*Fw[1]-dY*Fw[0]
- // Hands and feet torque between rider body and bike.
- let Ir=R.inertia*mr,red=BIKE.I*Ir/(BIKE.I+Ir),tw=tau*R.tiltHz,n=this.aim[0]/(this.aim[0]>0?R.reach[1]:-R.reach[0])
- let rel=this.t-this.phi,relw=this.w-this.pw,goalT=-n*(n>0?R.tilt[0]:R.tilt[1])
- let Tq=clamp(red*tw*tw*(goalT-rel)-2*R.tiltZeta*red*tw*relw,-R.torque*mr,R.torque*mr)
- if(abs(rel)>R.tiltStop)Tq-=5000*(rel-Math.sign(rel)*R.tiltStop)+40*relw
- torque+=Tq;this.pw-=Tq*dt/Ir;this.phi+=this.pw*dt
+ let Ir=R.inertia*mr
  let off=this.offset()
  this.hip=off[0]/.135;this.bend=-off[1]/.117
  let crouch=clamp(this.bend,-.65,1),lean=clamp(this.hip,-1,1)
  let drag=(.42-.09*crouch-.04*lean)*this.q[0]*abs(this.q[0])
  this.air=force<1?this.air+dt:0
  // Ground contact pitch damping, carried over from the single-body model.
- if(force>0)torque-=this.w*BIKE.I*min(48,force/500+max(0,force-2500)/300)
- this.w+=torque*dt/BIKE.I;this.t+=this.w*dt
+ if(force>0)torque-=this.w*(BIKE.I+Ir)*min(48,force/500+max(0,force-2500)/300)
+ this.w+=torque*dt/(BIKE.I+Ir);this.t+=this.w*dt;this.phi=this.t;this.pw=this.w
  this.vy+=dt*((force-Fw[1])/mb-g);this.y+=dt*this.vy
  this.v=clamp(this.v+dt*(forward-Fw[0])/mb,0,14);this.x+=dt*this.v
  this.q[0]+=dt*(Fw[0]-drag)/mr;this.q[1]+=dt*(Fw[1]/mr-g)
