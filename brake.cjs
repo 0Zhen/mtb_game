@@ -8,5 +8,6 @@ for(let key of ['KeyQ','KeyE','ArrowDown']){
  }
  assert(q.v<=1e-5&&!q.fail)
  console.log(key, (q.x+30).toFixed(2), (pitch*180/PI).toFixed(1),peak.toFixed(1))
+ assert(abs(q.x+30-{KeyQ:6.19,KeyE:3.86,ArrowDown:3.44}[key])<.15,key)
 }
 `)(assert)

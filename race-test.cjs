@@ -5,5 +5,6 @@ for(let [name,p,d,kg,hip,f] of [['Base',24,.48,75],['Low',14,.48,75],['Slow',24,
  let q=new Rig(),j=0
  for(;j<10800&&!q.fail;j++)q.step(1/360,{ArrowUp:true,KeyA:hip&&q.x>18&&q.x<26})
  console.log(name,j,(j/360).toFixed(3),q.x.toFixed(2),Math.round(q.loss),Math.round(q.roll))
+ assert(q.x>=60&&abs(j/360-{Base:9.575,Low:9.808,Slow:9.625,Light:9.075,Back:9.539,Link:9.464,Repeat:9.575}[name])<.05,name)
 }
 `)(assert)
